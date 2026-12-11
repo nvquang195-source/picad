@@ -8,6 +8,8 @@ PiCAD là ứng dụng web cài được như app (PWA). Mở một lần, cài 
 
 ![Biểu tượng PiCAD](public/icons/icon-192.png)
 
+![Ảnh màn hình: trang đầu, đo khoảng cách có kính lúp, đo diện tích, layout, giao diện sáng](docs/screenshots.png)
+
 ---
 
 ## Tính năng
