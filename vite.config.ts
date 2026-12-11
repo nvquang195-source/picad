@@ -5,12 +5,13 @@ import { fileURLToPath } from 'node:url';
 
 const wasmDir = fileURLToPath(new URL('./node_modules/@mlightcad/libredwg-web/wasm', import.meta.url));
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base: './',
   resolve: { alias: [{ find: /^@libredwg-wasm\//, replacement: wasmDir + '/' }] },
   plugins: [
     preact(),
     VitePWA({
+      disable: mode === 'android',
       strategies: 'injectManifest',
       srcDir: 'src',
       filename: 'sw.ts',
@@ -53,6 +54,7 @@ export default defineConfig({
     }),
   ],
   worker: { format: 'es' },
-  build: { target: 'es2020', chunkSizeWarningLimit: 2000 },
+  // bản Android (Capacitor) đóng gói vào dist-android, không cần service worker
+  build: { target: 'es2020', chunkSizeWarningLimit: 2000, outDir: mode === 'android' ? 'dist-android' : 'dist' },
   test: { environment: 'node' },
-} as any); // eslint-disable-line @typescript-eslint/no-explicit-any
+}) as any); // eslint-disable-line @typescript-eslint/no-explicit-any

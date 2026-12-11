@@ -8,11 +8,17 @@
     "preview": "vite preview --host",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "icons": "node scripts/make-icons.mjs"
+    "icons": "node scripts/make-icons.mjs",
+    "android": "vite build --mode android && cap sync android && cd android && ./gradlew assembleRelease"
   },
   "author": "Nguyễn Văn Quang",
   "license": "GPL-3.0-or-later",
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/share": "^9.0.2",
     "@fontsource/roboto": "^5.3.1",
     "@mlightcad/libredwg-web": "^0.9.11",
     "earcut": "^3.2.4",
@@ -21,6 +27,7 @@
     "rbush": "^4.0.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
     "@preact/preset-vite": "^2.10.6",
     "@types/earcut": "^3.0.0",
     "@types/node": "^26.6.12",

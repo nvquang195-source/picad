@@ -69,6 +69,30 @@ Mở app một lần khi có mạng là đủ. Sau đó app chạy được khi 
 
 ---
 
+## App Android (file APK)
+
+Ngoài bản web, PiCAD còn có file **APK** để cài thẳng lên Android (8.0 trở lên). Bản APK chứa sẵn toàn bộ app, kể cả bộ đọc DWG, nên **không cần mạng** và cũng không cần đưa web lên đâu.
+
+**Cách cài:**
+1. Gửi file `PiCAD-1.0.0.apk` sang điện thoại (Zalo, Google Drive, cáp USB…).
+2. Mở file đó. Nếu máy hỏi, cho phép **Cài ứng dụng không rõ nguồn gốc** với ứng dụng đang dùng để mở (Zalo, Files…).
+3. Nếu Google Play Protect cảnh báo “ứng dụng chưa được quét”, chọn **Chi tiết → Vẫn cài đặt**. Cảnh báo này xuất hiện vì app không tải từ CH Play.
+
+Trong app Android:
+- Bấm vào file `.dwg` hoặc `.dxf` trong Zalo hay trình quản lý file → **Mở bằng PiCAD**. Hoặc dùng **Chia sẻ → PiCAD**.
+- Nút **Chụp ảnh** mở bảng chia sẻ của Android để gửi ngay qua Zalo, Messenger.
+- Nút **Back** sẽ lần lượt đóng bảng đang mở, rồi về trang đầu, rồi mới thoát app.
+
+**Build lại APK** (cần JDK 21 và Android SDK; xem thêm `capacitor.config.json` và thư mục `android/`):
+
+```bash
+npm run android    # → android/app/build/outputs/apk/release/app-release.apk
+```
+
+Để ký APK, cần file khoá `release/picad-release.jks` và file `android/keystore.properties`. Hai file này không đưa lên GitHub. Mọi bản cập nhật phải ký bằng **cùng một khoá** thì mới cài đè lên bản cũ được.
+
+---
+
 ## Chạy trên máy tính (dành cho người lập trình)
 
 Cần **Node.js 20 trở lên**.

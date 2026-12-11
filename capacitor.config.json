@@ -1,0 +1,11 @@
+{
+  "appId": "vn.nguyenvanquang.picad",
+  "appName": "PiCAD",
+  "webDir": "dist-android",
+  "android": {
+    "backgroundColor": "#16191f"
+  },
+  "plugins": {
+    "SystemBars": { "insetsHandling": "native", "style": "DARK" }
+  }
+}

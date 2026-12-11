@@ -64,3 +64,21 @@ await png({}, 32, 'favicon-32.png');
 await png({ fullBleed: true, scale: 0.8 }, 512, 'icon-maskable-512.png');
 await png({ fullBleed: true, scale: 0.9 }, 180, 'apple-touch-icon.png');
 console.log('Đã tạo icon trong', out);
+
+// Icon cho app Android (Capacitor), nếu đã có thư mục android/
+const res = 'android/app/src/main/res';
+if (fs.existsSync(res)) {
+  const dens = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 };
+  for (const [d, k] of Object.entries(dens)) {
+    const dir = `${res}/mipmap-${d}`;
+    fs.mkdirSync(dir, { recursive: true });
+    const r = (opts, size, file) => sharp(Buffer.from(svg(opts)), { density: 144 }).resize(size, size).png().toFile(`${dir}/${file}`);
+    await r({ fullBleed: true, scale: 0.9 }, Math.round(48 * k), 'ic_launcher.png');
+    await r({}, Math.round(48 * k), 'ic_launcher_round.png');
+    // lớp trước của icon thích ứng: 108dp, vùng an toàn 66dp ở giữa
+    await r({ fullBleed: true, scale: 0.64 }, Math.round(108 * k), 'ic_launcher_foreground.png');
+  }
+  fs.writeFileSync(`${res}/values/ic_launcher_background.xml`,
+    '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#16191F</color>\n</resources>\n');
+  console.log('Đã tạo icon Android trong', res);
+}

@@ -6,6 +6,7 @@ import type { SnapType } from '../geometry/snap';
 import { loadDrawing } from '../parsers/load';
 import { Units, fmtAngle, fmtNum, UNIT_LABEL, type DispUnit, type DrawUnit } from '../model/units';
 import { cssColor } from '../model/aci';
+import { NATIVE, listenNativeFiles, nativeShareImage, onNativeBack } from '../native';
 import { stripVn, type VnEnc } from '../text/vn';
 import { runsToString } from '../text/mtext';
 import { textWidth } from '../render/text';
@@ -67,6 +68,14 @@ export function App() {
   const [recent, setRecent] = useState<RecentFile[]>([]);
   const [installEvt, setInstallEvt] = useState<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
   const toastTimer = useRef(0);
+  /** Nút Back của Android: đóng bảng đang mở → thoát chế độ đo → về trang đầu. */
+  const backRef = useRef<() => boolean>(() => false);
+  backRef.current = () => {
+    if (panel) { setPanel(null); return true; }
+    if (pick >= 0) { setPick(-1); viewerRef.current?.setHighlight(-1); return true; }
+    if (drawing) { closeDrawing(); return true; }
+    return false;
+  };
 
   const showToast = (s: string, ms = 3500) => {
     setToast(s);
@@ -107,6 +116,11 @@ export function App() {
       setSettings({ ...DEFAULT_SETTINGS, ...s, snaps: { ...SNAP_DEFAULT, ...(s.snaps ?? {}) } });
       setRecent(await listRecent());
       await openLaunchedFiles();
+      listenNativeFiles(
+        (name, data) => openBytes(name, data, fileId(name, data.byteLength, Date.now()), true),
+        (msg) => showToast(msg, 5000),
+      );
+      onNativeBack(() => backRef.current());
     })();
     // font chữ trong bản vẽ: vẽ lại khi font đã tải xong
     document.fonts?.ready.then(() => v.requestRender());
@@ -276,6 +290,14 @@ export function App() {
     const blob = await v?.capture();
     if (!blob) return;
     const name = (fileRef.current?.name ?? 'ban-ve').replace(/\.(dwg|dxf)$/i, '') + '-picad.png';
+    if (NATIVE) {
+      try {
+        await nativeShareImage(blob, name);
+      } catch (e) {
+        if (!/cancel/i.test((e as Error).message)) showToast('Không chia sẻ được ảnh: ' + (e as Error).message);
+      }
+      return;
+    }
     const file = new File([blob], name, { type: 'image/png' });
     try {
       if (navigator.canShare?.({ files: [file] })) {
@@ -493,7 +515,7 @@ function Home(p: {
           </section>
         )}
 
-        {!standalone && (
+        {!standalone && !NATIVE && (
           <section class="install">
             {p.install ? (
               <button class="btn" onClick={p.install}>Cài PiCAD lên màn hình chính</button>
