@@ -1,0 +1,38 @@
+{
+  "name": "picad",
+  "version": "1.0.0",
+  "description": "PiCAD – xem bản vẽ DWG/DXF và đo trên điện thoại",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "author": "Nguyễn Văn Quang",
+  "license": "GPL-3.0-or-later",
+  "dependencies": {
+    "@fontsource/roboto": "^5.3.1",
+    "@mlightcad/libredwg-web": "^0.9.11",
+    "earcut": "^3.2.4",
+    "idb": "^8.0.4",
+    "preact": "^11.3.0",
+    "rbush": "^4.0.1"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "@types/earcut": "^3.0.0",
+    "@types/node": "^26.6.12",
+    "@types/rbush": "^4.0.0",
+    "sharp": "^0.35.6",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2",
+    "workbox-precaching": "^7.4.1",
+    "workbox-routing": "^7.4.1"
+  },
+  "private": true,
+  "type": "module"
+}
