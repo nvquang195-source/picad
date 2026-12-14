@@ -2,7 +2,7 @@
 
 export const APP_NAME = 'PiCAD';
 export const AUTHOR = 'Nguyễn Văn Quang';
-export const APP_VERSION = '3.0.0';
+export const APP_VERSION = '3.1.0';
 /** Địa chỉ bản web (GitHub Pages) để gửi cho bạn bè từ bản APK / bản cài máy tính. */
 export const WEB_URL = 'https://nvquang195-source.github.io/picad/';
 
@@ -114,6 +114,9 @@ export const DRAW_SHORTCUTS: [string, string][] = [
   ['#100,200', 'Toạ độ tuyệt đối'],
   ['5000<45', 'Độ dài và góc (độ)'],
   ['Ctrl+A', 'Chọn tất cả'],
+  ['Kéo chuột trái', 'Quét khung chọn: trái → phải = Window (nằm trọn trong khung), phải → trái = Crossing (chạm khung)'],
+  ['Nút giữa chuột', 'Giữ rồi kéo để di chuyển bản vẽ; lăn để phóng to / thu nhỏ; nhấp đúp để xem toàn bộ'],
+  ['OP', 'OPTIONS – màu nền đen / trắng, con trỏ chữ thập, ô chọn, Ortho / Polar, bắt điểm, đơn vị'],
 ];
 
 export const ERR_DWG_HELP =

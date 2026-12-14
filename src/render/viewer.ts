@@ -18,7 +18,8 @@ export interface Tool {
   /** Trả về true nếu công cụ muốn giữ ngón tay này (không di chuyển bản vẽ). */
   onPointerDown?(sx: number, sy: number): boolean;
   onPointerMove?(sx: number, sy: number): void;
-  onPointerUp?(sx: number, sy: number): void;
+  /** Trả về 'tap' nếu lần nhấn-nhả này chỉ là một cú nhấp (để xử lý như chạm / nhấp đúp). */
+  onPointerUp?(sx: number, sy: number): void | 'tap';
   drawOverlay?(ctx: CanvasRenderingContext2D, v: Viewer): void;
   /** Điểm (toạ độ bản vẽ) cần phóng to trong kính lúp, hoặc null. */
   loupe?(): { x: number; y: number } | null;
@@ -77,6 +78,8 @@ export class Viewer {
   showText = true;
   /** Đang dựng ảnh để in: bỏ lớp công cụ, tô sáng, kính lúp. */
   private printing = false;
+  /** Nền đen tuyệt đối (thay cho xám đậm) khi dùng nền tối. */
+  black = false;
 
   // camera
   cx = 0; cy = 0; s = 1;
@@ -380,7 +383,7 @@ export class Viewer {
 
   private bindInput() {
     const el = this.glCanvas;
-    const pointers = new Map<number, { x: number; y: number; x0: number; y0: number; t0: number; tool: boolean }>();
+    const pointers = new Map<number, { x: number; y: number; x0: number; y0: number; t0: number; tool: boolean; mid: boolean }>();
     let pinch: { d: number; mx: number; my: number } | null = null;
     let lastTap = { t: 0, x: 0, y: 0 };
     let moved = false;
@@ -402,7 +405,7 @@ export class Viewer {
       let toolGrab = false;
       // chuột giữa luôn là kéo bản vẽ
       if (pointers.size === 0 && this.tool?.onPointerDown && !(mouse && e.button === 1)) toolGrab = this.tool.onPointerDown(x, y);
-      pointers.set(e.pointerId, { x, y, x0: x, y0: y, t0: performance.now(), tool: toolGrab });
+      pointers.set(e.pointerId, { x, y, x0: x, y0: y, t0: performance.now(), tool: toolGrab, mid: mouse && e.button === 1 });
       if (pointers.size === 1) moved = false;
       if (pointers.size === 2) {
         const [a, b] = [...pointers.values()];
@@ -447,11 +450,16 @@ export class Viewer {
       pointers.delete(e.pointerId);
       const [x, y] = pos(e);
       if (pointers.size < 2) pinch = null;
-      if (p.tool) this.tool?.onPointerUp?.(x, y);
-      else if (pointers.size === 0 && !moved && e.type === 'pointerup' && performance.now() - p.t0 < 500) {
+      let tap = !p.tool && pointers.size === 0 && !moved && e.type === 'pointerup' && performance.now() - p.t0 < 500;
+      if (p.tool) tap = this.tool?.onPointerUp?.(x, y) === 'tap' && e.type === 'pointerup' && pointers.size === 0;
+      if (tap) {
         const now = performance.now();
         const dbl = now - lastTap.t < 320 && Math.hypot(x - lastTap.x, y - lastTap.y) < 30;
-        if (dbl && this.tool?.onDoubleTap?.(x, y)) {
+        if (p.mid) {
+          // nút giữa: nhấp đúp = xem toàn bộ (như AutoCAD); nhấp một lần không chọn, không đặt điểm
+          if (dbl) this.zoomExtents();
+          lastTap = { t: dbl ? 0 : now, x, y };
+        } else if (dbl && this.tool?.onDoubleTap?.(x, y)) {
           lastTap = { t: 0, x, y };
         } else if (dbl && (this.tool?.allowDoubleTap ?? true)) {
           this.zoomExtents();
@@ -515,7 +523,7 @@ export class Viewer {
 
   render() {
     const gl = this.gl.gl;
-    const bg = this.dark && !this.printing ? [0.13, 0.15, 0.18] : [1, 1, 1];
+    const bg = this.dark && !this.printing ? (this.black ? [0, 0, 0] : [0.13, 0.15, 0.18]) : [1, 1, 1];
     gl.disable(gl.SCISSOR_TEST);
     gl.viewport(0, 0, this.glCanvas.width, this.glCanvas.height);
     gl.clearColor(bg[0], bg[1], bg[2], 1);

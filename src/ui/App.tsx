@@ -43,6 +43,17 @@ export interface Settings {
   quickPlace: boolean;
   boldLines: boolean;
   showText: boolean;
+  /** Nền tối: đen tuyệt đối thay cho xám đậm. */
+  black: boolean;
+  /** Cỡ con trỏ chữ thập (% màn hình, 100 = hết màn hình). */
+  cursorSize: number;
+  /** Cỡ ô vuông chọn (px). */
+  pickbox: number;
+  /** Máy tính: kéo chuột trái = quét khung chọn; false = kéo để di chuyển bản vẽ. */
+  dragSelect: boolean;
+  ortho: boolean;
+  polar: boolean;
+  polarStep: number;
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -57,6 +68,13 @@ const DEFAULT_SETTINGS: Settings = {
   quickPlace: false,
   boldLines: false,
   showText: true,
+  black: false,
+  cursorSize: 5,
+  pickbox: 5,
+  dragSelect: true,
+  ortho: false,
+  polar: true,
+  polarStep: 90,
 };
 
 type Panel = 'layers' | 'search' | 'settings' | 'about' | 'results' | 'more' | 'install' | 'shortcuts' | 'export' | 'newlayer'
@@ -119,8 +137,16 @@ export function App() {
   const [dragOver, setDragOver] = useState(false);
   const [fine, setFine] = useState(FINE_POINTER);
   const toastTimer = useRef(0);
+  const settingsLoaded = useRef(false);
 
   const showToast = (s: string, ms = 3500) => {
+    if (cadRef.current) {
+      // giao diện máy tính: mọi thông báo đi vào cửa sổ dòng lệnh như AutoCAD, không bật hộp nổi che bản vẽ
+      const L = logRef.current;
+      if (L[L.length - 1] !== s) log(s);
+      bump(0);
+      return;
+    }
     setToast(s);
     clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), ms);
@@ -258,7 +284,7 @@ export function App() {
     const view = new SketchView(sk, v);
     const dt = new DrawTool(v, sk, view, {
       onChange: () => bump(0),
-      onMessage: (m) => { log(m); showToast(m); },
+      onMessage: (m) => { if (!cadRef.current) log(m); showToast(m); },
       onAskText: (init) => { askSeed.current = init; setCmdText(init); },
       onClip: (c) => { putKV('clip', c); },
     });
@@ -290,6 +316,7 @@ export function App() {
     (async () => {
       const s = await getKV<Settings>('settings', DEFAULT_SETTINGS);
       setSettings({ ...DEFAULT_SETTINGS, ...s, snaps: { ...SNAP_DEFAULT, ...(s.snaps ?? {}) } });
+      settingsLoaded.current = true;
       setRecent(await listRecent());
       await openLaunchedFiles();
       listenNativeFiles(
@@ -337,6 +364,7 @@ export function App() {
     const v = viewerRef.current, t = toolRef.current;
     if (!v || !t) return;
     v.dark = settings.dark;
+    v.black = settings.black;
     v.boldLines = settings.boldLines;
     v.showText = settings.showText;
     t.dark = settings.dark;
@@ -351,11 +379,26 @@ export function App() {
       dt.snaps = settings.snaps;
       dt.snapOn = settings.snapOn;
       dt.quickPlace = settings.quickPlace;
+      dt.cursorSize = settings.cursorSize;
+      dt.pickbox = settings.pickbox;
+      dt.dragSelect = settings.dragSelect;
+      dt.ortho = settings.ortho;
+      dt.polar = settings.polar;
+      dt.polarStep = settings.polarStep;
     }
     document.documentElement.dataset.theme = settings.dark ? 'dark' : 'light';
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', settings.dark ? '#0f1217' : '#ffffff');
     v.requestRender();
   }, [settings, units]);
+
+  // Ortho / Polar đổi bằng F8, F10 hay thanh trạng thái → ghi nhớ cho lần mở sau (phải đứng sau hiệu ứng áp cài đặt ở trên)
+  useEffect(() => {
+    const dt = drawRef.current;
+    if (!dt || !settingsLoaded.current) return;
+    if (dt.ortho !== settings.ortho || dt.polar !== settings.polar || dt.polarStep !== settings.polarStep) {
+      updateSettings({ ortho: dt.ortho, polar: dt.polar, polarStep: dt.polarStep });
+    }
+  });
 
   const updateSettings = (patch: Partial<Settings>) => {
     setSettings((s) => {
@@ -598,6 +641,7 @@ export function App() {
       case 'pr': case 'props': case 'properties': case 'ch': case 'mo': openProps(); return true;
       case 'plot': case 'print': case 'pdf': setPanel('plot'); return true;
       case 'd': case 'dimstyle': case 'ddim': case 'dst': setPanel('dimstyle'); return true;
+      case 'op': case 'options': case 'config': case 'preferences': case 'os': case 'osnap': case 'ds': case 'dsettings': setPanel('settings'); return true;
       default: return false;
     }
   }
@@ -813,8 +857,8 @@ export function App() {
     if (drawMode && dt && drawing && !guide && (!panel || inCmd)) {
       // chế độ vẽ: phím chữ/số đi vào dòng lệnh như AutoCAD
       if (e.key === 'Escape') { e.preventDefault(); backRef.current(); return; }
-      if (e.key === 'F8') { e.preventDefault(); dt.ortho = !dt.ortho; showToast(dt.ortho ? 'Ortho: bật' : 'Ortho: tắt', 1200); bump(0); return; }
-      if (e.key === 'F10') { e.preventDefault(); dt.polar = !dt.polar; showToast(dt.polar ? `Polar tracking: bật (${dt.polarStep}°)` : 'Polar tracking: tắt', 1200); bump(0); return; }
+      if (e.key === 'F8') { e.preventDefault(); dt.ortho = !dt.ortho; if (dt.ortho) dt.polar = false; showToast(dt.ortho ? 'Ortho: bật' : 'Ortho: tắt', 1200); bump(0); return; }
+      if (e.key === 'F10') { e.preventDefault(); dt.polar = !dt.polar; if (dt.polar) dt.ortho = false; showToast(dt.polar ? `Polar tracking: bật (${dt.polarStep}°)` : 'Polar tracking: tắt', 1200); bump(0); return; }
       if (ctrl && k === 'c' && !cmdText) { e.preventDefault(); dt.copyClip(); return; }
       if (ctrl && k === 'x' && !cmdText) { e.preventDefault(); dt.copyClip(true); return; }
       if (ctrl && k === 'v' && !cmdText) { e.preventDefault(); log('Command: PASTECLIP'); dt.start('paste'); return; }
@@ -840,6 +884,8 @@ export function App() {
     }
     if (inCmd) return;
     if (e.key === 'Escape') { backRef.current(); return; }
+    // đang mở một bảng (Options, layer, in PDF…): phím tắt không tác động xuống bản vẽ
+    if (panel) return;
     const vv = viewerRef.current, t = toolRef.current;
     if (!drawing || !vv || !t || guide) return;
     if (ctrl && k === 'f') { e.preventDefault(); setPanel('search'); return; }
@@ -882,7 +928,8 @@ export function App() {
     panel: (p) => togglePanel(p),
     guide: () => { setPanel(null); setGuide(true); },
     capture: shareImage,
-    theme: () => updateSettings({ dark: !settings.dark }),
+    // xoay vòng: xám đậm → đen → trắng
+    theme: () => updateSettings(!settings.dark ? { dark: true, black: false } : settings.black ? { dark: false } : { black: true }),
     textHeight: () => { if (draw) { if (viewerRef.current?.tool !== draw) enterDraw(true); askTextHeight(draw, setCmdText); } },
     setLayer: (name) => {
       if (!sketch || !draw) return;
@@ -930,7 +977,7 @@ export function App() {
               unitLabel={UNIT_LABEL[units.drawUnit]} text={cmdText} setText={setCmdText} onSubmit={submitCmd} log={logRef.current}
               onSpace={switchSpace}
               onSnap={() => updateSettings({ snapOn: !settings.snapOn })}
-              onOrtho={() => { draw.ortho = !draw.ortho; bump(0); }}
+              onOrtho={() => { draw.ortho = !draw.ortho; if (draw.ortho) draw.polar = false; bump(0); }}
               onPolar={() => { draw.polar = !draw.polar || draw.ortho; if (draw.polar) draw.ortho = false; bump(0); }}
               onChange={() => { v.requestRender(); bump(0); }} />
           )}
@@ -1040,7 +1087,7 @@ export function App() {
       )}
 
       {panel === 'settings' && (
-        <SettingsPanel s={settings} insunits={drawing?.insunits ?? null} units={units}
+        <SettingsPanel s={settings} insunits={drawing?.insunits ?? null} units={units} cad={cad}
           onChange={updateSettings} onClose={() => setPanel(null)} />
       )}
 
@@ -1654,19 +1701,53 @@ function ResultsPanel(p: {
 }
 
 function SettingsPanel(p: {
-  s: Settings; insunits: number | null; units: Units; onChange: (s: Partial<Settings>) => void; onClose: () => void;
+  s: Settings; insunits: number | null; units: Units; cad?: boolean; onChange: (s: Partial<Settings>) => void; onClose: () => void;
 }) {
   const s = p.s;
   return (
-    <Sheet title="Cài đặt" onClose={p.onClose} tall>
+    <Sheet title={p.cad ? 'Options – Cài đặt' : 'Cài đặt'} onClose={p.onClose} tall>
       <div class="form">
-        <h4>Hiển thị</h4>
-        <div class="seg2">
-          <button class={s.dark ? 'on' : ''} onClick={() => p.onChange({ dark: true })}>Nền tối</button>
-          <button class={!s.dark ? 'on' : ''} onClick={() => p.onChange({ dark: false })}>Nền sáng</button>
+        <h4>Hiển thị (Display)</h4>
+        <div class="field">
+          <span>Màu nền vùng vẽ</span>
+          <div class="seg2">
+            <button class={s.dark && s.black ? 'on' : ''} onClick={() => p.onChange({ dark: true, black: true })}>Đen</button>
+            <button class={s.dark && !s.black ? 'on' : ''} onClick={() => p.onChange({ dark: true, black: false })}>Xám đậm</button>
+            <button class={!s.dark ? 'on' : ''} onClick={() => p.onChange({ dark: false })}>Trắng</button>
+          </div>
         </div>
         <Toggle label="Nét đậm hơn" v={s.boldLines} on={(v) => p.onChange({ boldLines: v })} />
         <Toggle label="Hiện chữ trong bản vẽ" v={s.showText} on={(v) => p.onChange({ showText: v })} />
+        {p.cad && (
+          <>
+            <label class="field">
+              <span>Cỡ con trỏ chữ thập (Crosshair size): <b>{s.cursorSize >= 100 ? 'hết màn hình' : s.cursorSize + '%'}</b></span>
+              <input type="range" min="1" max="100" step="1" value={s.cursorSize}
+                onInput={(e) => p.onChange({ cursorSize: Number((e.target as HTMLInputElement).value) })} />
+            </label>
+            <label class="field">
+              <span>Cỡ ô vuông chọn (Pickbox): <b>{s.pickbox} px</b></span>
+              <input type="range" min="2" max="12" step="1" value={s.pickbox}
+                onInput={(e) => p.onChange({ pickbox: Number((e.target as HTMLInputElement).value) })} />
+            </label>
+
+            <h4>Chọn đối tượng (Selection)</h4>
+            <Toggle label="Giữ chuột trái rồi kéo = quét khung chọn (kéo bản vẽ bằng nút giữa chuột)" v={s.dragSelect} on={(v) => p.onChange({ dragSelect: v })} />
+            <p class="muted small">Kéo từ <b>trái sang phải</b>: chỉ chọn đối tượng nằm trọn trong khung (khung xanh dương). Kéo từ <b>phải sang trái</b>: chọn cả đối tượng chạm khung (khung xanh lá, nét đứt). Tắt mục này nếu máy không có nút giữa và bạn muốn kéo chuột trái để di chuyển bản vẽ — khi đó vẫn quét chọn được bằng cách nhấp hai lần.</p>
+
+            <h4>Hỗ trợ vẽ (Drafting)</h4>
+            <Toggle label="Ortho – chỉ vẽ ngang / đứng (F8)" v={s.ortho} on={(v) => p.onChange(v ? { ortho: true, polar: false } : { ortho: false })} />
+            <Toggle label="Polar tracking – bám theo góc (F10)" v={s.polar} on={(v) => p.onChange(v ? { polar: true, ortho: false } : { polar: false })} />
+            <div class="field">
+              <span>Bước góc Polar</span>
+              <div class="seg2">
+                {[90, 45, 30, 15].map((d) => (
+                  <button class={s.polarStep === d ? 'on' : ''} onClick={() => p.onChange({ polarStep: d })}>{d}°</button>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
 
         <h4>Đơn vị và tỉ lệ</h4>
         <label class="field">
@@ -1703,7 +1784,7 @@ function SettingsPanel(p: {
             onChange={(e) => { const v = parseFloat((e.target as HTMLInputElement).value.replace(',', '.')); if (v > 0) p.onChange({ scale: v }); }} />
         </label>
 
-        <h4>Bắt điểm</h4>
+        <h4>Bắt điểm (Object Snap)</h4>
         <Toggle label="Bật bắt điểm (F3)" v={s.snapOn} on={(v) => p.onChange({ snapOn: v })} />
         <div class="snaps">
           {(Object.keys(SNAP_LABEL) as SnapType[]).map((k) => (
@@ -1863,7 +1944,13 @@ function About(p: { onClose: () => void; onShareApp: () => void; onGuide: () => 
           {!NATIVE && <button class="btn small" onClick={p.onShareApp}><IconSend /> Gửi cho bạn bè</button>}
         </div>
         <div class="news">
-          <h4>Có gì mới ở bản Pro 3.0</h4>
+          <h4>Có gì mới ở bản Pro 3.1</h4>
+          <ul>
+            <li><b>Thông báo hiện gọn trong dòng lệnh</b> trên máy tính, không còn ô thông báo nổi che bản vẽ.</li>
+            <li><b>Giữ chuột trái rồi kéo để quét chọn</b> như AutoCAD: trái → phải là Window, phải → trái là Crossing. Kéo bản vẽ bằng nút giữa chuột.</li>
+            <li><b>Options</b> (bánh răng hoặc gõ OP): nền Đen / Xám đậm / Trắng, cỡ con trỏ chữ thập, cỡ ô chọn, Ortho / Polar, bắt điểm, đơn vị.</li>
+          </ul>
+          <h4>Bản Pro 3.0</h4>
           <ul>
             <li><b>Sửa được bản vẽ có sẵn</b>: chọn, xoá, di chuyển, sao chép, xoay, cắt, kéo dài, tạo song song ngay trên nét của file DWG/DXF; nhấp đúp để sửa chữ; block di chuyển / sao chép / phá khối được.</li>
             <li><b>Grip</b> (ô vuông xanh) để kéo chỉnh hình, <b>bảng thuộc tính</b> (layer, màu, kiểu nét, toạ độ), kiểu nét đứt / tâm / chấm.</li>

@@ -2,7 +2,7 @@
 
 **Xem bản vẽ DWG/DXF, đo khoảng cách, diện tích, góc và vẽ thêm bằng lệnh như AutoCAD — trên iPhone, Samsung/Android và máy tính.**
 
-Tác giả: **Nguyễn Văn Quang** · Phiên bản 3.0.0
+Tác giả: **Nguyễn Văn Quang** · Phiên bản 3.1.0
 
 PiCAD là ứng dụng web cài được như app (PWA). Mở một lần, cài lên màn hình chính, sau đó dùng được cả khi không có mạng. File bản vẽ được đọc ngay trên máy và **không gửi lên đâu cả**.
 
@@ -11,6 +11,12 @@ PiCAD là ứng dụng web cài được như app (PWA). Mở một lần, cài 
 ![Ảnh màn hình: trang đầu, đo khoảng cách có kính lúp, đo diện tích, layout, giao diện sáng](docs/screenshots.png)
 
 ---
+
+## Có gì mới ở bản Pro 3.1 — thao tác chuột và dòng lệnh giống AutoCAD hơn
+
+- **Thông báo nằm gọn trong dòng lệnh** (trên máy tính): "Đã xoá 1 đối tượng", "Ortho: bật"… hiện ở cửa sổ Command, không còn ô thông báo nổi che bản vẽ.
+- **Giữ chuột trái rồi kéo để quét chọn** như AutoCAD: kéo từ trái sang phải = *Window* (khung xanh, chỉ chọn đối tượng nằm trọn trong khung); kéo từ phải sang trái = *Crossing* (khung xanh lá nét đứt, chọn cả đối tượng chạm khung). Nhấp một lần vẫn chọn từng đối tượng; nhấp – thả – nhấp vẫn quét được như cũ. **Kéo bản vẽ bằng nút giữa chuột**, lăn chuột để phóng to / thu nhỏ.
+- **Options** (bánh răng hoặc gõ `OP`): màu nền **Đen / Xám đậm / Trắng**, cỡ con trỏ chữ thập (1–100 % màn hình), cỡ ô chọn (pickbox), bật/tắt kéo chuột để quét chọn, Ortho / Polar và bước góc, các kiểu bắt điểm, đơn vị và số chữ số thập phân. Cài đặt được ghi nhớ cho lần mở sau.
 
 ## Có gì mới ở bản Pro 3.0 — sửa bản vẽ có sẵn, hatch, in PDF đúng tỉ lệ
 
@@ -156,7 +162,7 @@ Mở app một lần khi có mạng là đủ. Sau đó app chạy được khi 
 Ngoài bản web, PiCAD còn có file **APK** để cài thẳng lên Android (8.0 trở lên). Bản APK chứa sẵn toàn bộ app, kể cả bộ đọc DWG, nên **không cần mạng** và cũng không cần đưa web lên đâu.
 
 **Cách cài:**
-1. Gửi file `PiCAD-3.0.0.apk` sang điện thoại (Zalo, Google Drive, cáp USB…).
+1. Gửi file `PiCAD-3.1.0.apk` sang điện thoại (Zalo, Google Drive, cáp USB…).
 2. Mở file đó. Nếu máy hỏi, cho phép **Cài ứng dụng không rõ nguồn gốc** với ứng dụng đang dùng để mở (Zalo, Files…).
 3. Nếu Google Play Protect cảnh báo “ứng dụng chưa được quét”, chọn **Chi tiết → Vẫn cài đặt**. Cảnh báo này xuất hiện vì app không tải từ CH Play.
 
@@ -165,7 +171,7 @@ Trong app Android:
 - Nút **Chụp ảnh** mở bảng chia sẻ của Android để gửi ngay qua Zalo, Messenger.
 - Nút **Back** sẽ lần lượt đóng bảng đang mở, rồi về trang đầu, rồi mới thoát app.
 
-Bản 3.0.0 được ký bằng cùng khoá với các bản trước nên **cài đè lên được, không mất dữ liệu**.
+Bản 3.1.0 được ký bằng cùng khoá với các bản trước nên **cài đè lên được, không mất dữ liệu**.
 
 **Build lại APK** (cần JDK 21 và Android SDK; xem thêm `capacitor.config.json` và thư mục `android/`):
 
@@ -179,11 +185,11 @@ npm run android    # → android/app/build/outputs/apk/release/app-release.apk
 
 ## Bản cài máy tính Windows
 
-- **`PiCAD-Setup-3.0.0.exe`** (khoảng 4 MB): bộ cài cho Windows 10/11. Không cần quyền quản trị: app cài vào thư mục của người dùng, tạo biểu tượng trên Desktop và Start Menu. Gỡ trong *Cài đặt → Ứng dụng*.
+- **`PiCAD-Setup-3.1.0.exe`** (khoảng 4 MB): bộ cài cho Windows 10/11. Không cần quyền quản trị: app cài vào thư mục của người dùng, tạo biểu tượng trên Desktop và Start Menu. Gỡ trong *Cài đặt → Ứng dụng*.
   - PiCAD mở trong một cửa sổ riêng của **Microsoft Edge**, trình duyệt có sẵn trên Windows 10/11 (nếu không có Edge thì dùng Chrome). App chạy hoàn toàn trên máy, không cần mạng, không gửi bản vẽ đi đâu.
   - Nếu Windows SmartScreen báo *"Windows đã bảo vệ máy tính của bạn"*, bấm **Thông tin thêm → Vẫn chạy**. Cảnh báo này xuất hiện vì file cài chưa có chữ ký số mua từ hãng.
   - Sau khi cài, chuột phải vào file `.dwg`/`.dxf` → **Mở bằng → PiCAD**. App chỉ thêm vào danh sách *Mở bằng*, không giành quyền mở mặc định của AutoCAD.
-- **`PiCAD-3.0.0-Windows-khong-can-cai.zip`**: chỉ có một file `PiCAD.exe`. Giải nén rồi bấm đúp là chạy, dùng được cả trên máy không cho cài phần mềm.
+- **`PiCAD-3.1.0-Windows-khong-can-cai.zip`**: chỉ có một file `PiCAD.exe`. Giải nén rồi bấm đúp là chạy, dùng được cả trên máy không cho cài phần mềm.
 
 Build lại: `npm run desktop` (cần Go và NSIS) → thư mục `desktop-out/`. Mã nguồn của bản máy tính nằm trong `desktop/`:
 - `lite/main.go`: PiCAD.exe nhúng sẵn giao diện, chạy máy chủ nội bộ 127.0.0.1:51730 và mở cửa sổ Edge.

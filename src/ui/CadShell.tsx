@@ -162,7 +162,7 @@ export function CadTop(p: {
         <button class="qa" onClick={a.redo} title="Làm lại (Ctrl+Y)"><IconRedo /></button>
         <div class="cad-name ellipsis"><b>PiCAD Pro</b>&nbsp;&nbsp;{p.drawing.fileName}</div>
         <button class="qa" onClick={() => a.panel('search')} title="Tìm chữ (Ctrl+F)"><IconSearch /></button>
-        <button class="qa" onClick={() => a.panel('settings')} title="Cài đặt"><IconSettings /></button>
+        <button class="qa" onClick={() => a.panel('settings')} title="Options – cài đặt: màu nền, con trỏ, bắt điểm, đơn vị (OP)"><IconSettings /></button>
         <button class="qa" onClick={() => a.panel('shortcuts')} title="Lệnh tắt và phím tắt"><IconKeyboard /></button>
         <button class="qa" onClick={() => a.panel('about')} title="Giới thiệu PiCAD"><IconInfo /></button>
         <button class="qa" onClick={a.close} title="Đóng bản vẽ, về trang đầu"><IconHome /></button>
@@ -263,10 +263,10 @@ export function CadTop(p: {
             <Panel name="Palettes">
               <Big icon={<IconLayers />} label="Layer" title="Bảng layer (LA)" onClick={() => a.panel('layers')} />
               <Big icon={<IconSearch />} label="Tìm chữ" title="Tìm chữ trong bản vẽ (Ctrl+F)" onClick={() => a.panel('search')} />
-              <Big icon={<IconSettings />} label="Cài đặt" title="Đơn vị, tỉ lệ, bắt điểm, giao diện" onClick={() => a.panel('settings')} />
+              <Big icon={<IconSettings />} label="Options" title="Options – màu nền, con trỏ, quét chọn, bắt điểm, đơn vị, tỉ lệ (OP)" onClick={() => a.panel('settings')} />
             </Panel>
             <Panel name="Giao diện">
-              <Big icon={<IconSettings />} label={p.dark ? 'Nền sáng' : 'Nền tối'} title="Đổi nền sáng / tối" onClick={a.theme} />
+              <Big icon={<IconSettings />} label="Màu nền" title="Đổi màu nền vùng vẽ: xám đậm → đen → trắng (chọn cụ thể trong Options)" onClick={a.theme} />
             </Panel>
           </>
         )}
@@ -337,7 +337,7 @@ export function CadBottom(p: {
             ]:</span>
         )}
         <input ref={inputRef} class="cmd-input" value={p.text} disabled={!p.drawMode}
-          placeholder={p.drawMode && !t.cmd && !t.ask ? 'Type a command – gõ lệnh: L, PL, C, REC, H, M, CO, S, AR, TR, O, F, DLI, LE, PR, PLOT…' : ''}
+          placeholder={p.drawMode && !t.cmd && !t.ask ? 'Type a command – gõ lệnh: L, PL, C, REC, H, M, CO, S, AR, TR, O, F, DLI, LE, PR, PLOT, OP…' : ''}
           autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck={false}
           onInput={(e) => p.setText((e.target as HTMLInputElement).value)} />
       </form>

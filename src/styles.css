@@ -859,3 +859,6 @@ code { font-size: 13px; background: var(--surface3); padding: 1px 5px; border-ra
 }
 /* Thông báo không chặn thao tác: chạm / nhấp xuyên qua xuống bản vẽ (tự ẩn sau vài giây) */
 .toast { pointer-events: none; }
+
+/* Options: thanh trượt */
+.field input[type=range] { width: 100%; accent-color: var(--accent); padding: 0; height: 28px; background: transparent; border: 0; }

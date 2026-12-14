@@ -385,6 +385,12 @@ export class DrawTool implements Tool {
   filletR = 0;
   /** Giao diện máy tính kiểu CAD: con trỏ chữ thập dài + ô chọn. */
   cad = false;
+  /** Máy tính: giữ chuột trái và kéo ở chỗ trống = quét khung chọn (như AutoCAD); kéo bản vẽ bằng nút giữa. */
+  dragSelect = true;
+  /** Cỡ con trỏ chữ thập, % bề rộng màn hình (100 = dài hết màn hình). */
+  cursorSize = 5;
+  /** Nửa cạnh ô vuông chọn (pickbox), px. */
+  pickbox = 5;
   /** Vị trí chuột trên màn hình (để vẽ con trỏ chữ thập). */
   mouse: [number, number] | null = null;
   /** Câu hỏi nhập giá trị (ví dụ chiều cao chữ). */
@@ -439,7 +445,7 @@ export class DrawTool implements Tool {
   }
 
   /** Đối tượng của bản vẽ gốc gần (x,y) nhất – trả về số hiệu đại diện của khối, -1 nếu không có. */
-  pickBase(x: number, y: number, r = this.snapRadiusWorld(this.fine ? 10 : 22), textFirst = false): number {
+  pickBase(x: number, y: number, r = this.snapRadiusWorld(this.fine ? this.pickbox + 5 : 22), textFirst = false): number {
     const b = this.base(), idx = this.v.snapIndex();
     if (!b || !idx) return -1;
     const e = b.pick(x, y, r, idx.tree, this.v.entVisible, textFirst);
@@ -1589,7 +1595,7 @@ export class DrawTool implements Tool {
   /* ------------------------------ chọn đối tượng ------------------------------ */
 
   /** Đối tượng vẽ thêm gần (x,y) nhất trong bán kính r; -1 nếu không có. */
-  pickAt(x: number, y: number, r = this.snapRadiusWorld(this.fine ? 10 : 22), textOnly = false): number {
+  pickAt(x: number, y: number, r = this.snapRadiusWorld(this.fine ? this.pickbox + 5 : 22), textOnly = false): number {
     let best = -1, bd = r;
     for (const e of this.sk.ents) {
       if (!this.view.layerVisible(e.layer)) continue;
@@ -1875,6 +1881,13 @@ export class DrawTool implements Tool {
   }
 
   onPointerDown(sx: number, sy: number): boolean {
+    const selecting = (this.stage === '' || this.stage === 'sel') && !this.ask;
+    if (this.fine && this.cad && this.dragSelect && selecting && !(this.box && !this.box.drag)) {
+      // máy tính: giữ chuột trái rồi kéo = quét khung chọn; chỉ nhấp thì xử lý như một cú nhấp
+      const [x, y] = this.v.toWorld(sx, sy);
+      this.box = { x0: x, y0: y, x1: x, y1: y, drag: true };
+      return true;
+    }
     if (this.boxMode && (this.stage === '' || this.stage === 'sel')) {
       const [x, y] = this.v.toWorld(sx, sy);
       this.box = { x0: x, y0: y, x1: x, y1: y, drag: true };
@@ -1892,6 +1905,7 @@ export class DrawTool implements Tool {
   onPointerMove(sx: number, sy: number) {
     if (this.box?.drag) {
       [this.box.x1, this.box.y1] = this.v.toWorld(sx, sy);
+      if (this.fine) this.mouse = [sx, sy];
       this.v.requestRender();
       return;
     }
@@ -1900,13 +1914,14 @@ export class DrawTool implements Tool {
     this.changed();
   }
 
-  onPointerUp(sx: number, sy: number) {
+  onPointerUp(sx: number, sy: number): void | 'tap' {
     if (this.box?.drag) {
       const [x, y] = this.v.toWorld(sx, sy);
-      const tiny = Math.hypot(x - this.box.x0, y - this.box.y0) * this.v.s < 10;
+      const tiny = Math.hypot(x - this.box.x0, y - this.box.y0) * this.v.s < (this.fine ? 5 : 10);
       if (tiny) {
         // chỉ chạm: chọn / bỏ chọn một đối tượng
         this.box = null;
+        if (this.fine) { this.v.requestRender(); return 'tap'; }
         this.toggleAt(x, y);
       } else {
         this.box.x1 = x; this.box.y1 = y;
@@ -2114,7 +2129,9 @@ export class DrawTool implements Tool {
       // con trỏ kiểu CAD: chữ thập dài, ô vuông chọn khi chưa ở bước đặt điểm
       const [mx, my] = c && this.stage === 'pt' ? map(c.x, c.y) : this.mouse;
       const picking = this.stage !== 'pt';
-      const g = picking ? 5 : 0, arm = 56;
+      const pb = Math.max(2, this.pickbox);
+      const g = picking ? pb : 0;
+      const arm = this.cursorSize >= 100 ? 1e5 : Math.max(pb + 10, (this.v.W * this.cursorSize) / 100);
       ctx.save();
       ctx.strokeStyle = this.dark ? 'rgba(255,255,255,0.92)' : 'rgba(0,0,0,0.88)';
       ctx.lineWidth = 1;
@@ -2125,7 +2142,7 @@ export class DrawTool implements Tool {
       ctx.moveTo(X, Y - arm); ctx.lineTo(X, Y - g);
       ctx.moveTo(X, Y + g); ctx.lineTo(X, Y + arm);
       ctx.stroke();
-      if (picking) ctx.strokeRect(X - 5, Y - 5, 10, 10);
+      if (picking) ctx.strokeRect(X - pb, Y - pb, 2 * pb, 2 * pb);
       ctx.restore();
     }
     if (!c || this.stage !== 'pt') return;
