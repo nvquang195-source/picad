@@ -9,6 +9,8 @@ import {
   IconArc, IconBox, IconCheck, IconFillet, IconPolygon, IconCircle, IconClose, IconDim, IconDimAli, IconDownload, IconDup, IconExplode, IconExtend,
   IconLine, IconMagnet, IconMirror, IconMove, IconOffset, IconOrtho, IconPin, IconPline, IconPlus, IconRect, IconRedo,
   IconRotate, IconScale, IconText, IconTrash, IconTrim, IconUndo,
+  IconArray, IconBox as IconWindow, IconCopy, IconDimAng, IconDimCont, IconDimDia, IconDimRad, IconHatch, IconLeader, IconMatch, IconPaste,
+  IconPrint, IconProps, IconStretch, IconTextEdit,
 } from './icons';
 
 export const CMD_ICON: Record<Cmd, () => JSX.Element> = {
@@ -16,12 +18,15 @@ export const CMD_ICON: Record<Cmd, () => JSX.Element> = {
   line: IconLine, pline: IconPline, rect: IconRect, circle: IconCircle, arc: IconArc, text: IconText,
   dimlin: IconDim, dimali: IconDimAli, move: IconMove, copy: IconDup, rotate: IconRotate, mirror: IconMirror,
   scale: IconScale, offset: IconOffset, trim: IconTrim, extend: IconExtend, explode: IconExplode, erase: IconTrash,
+  stretch: IconStretch, array: IconArray, hatch: IconHatch, matchprop: IconMatch, dimrad: IconDimRad, dimdia: IconDimDia,
+  dimang: IconDimAng, dimcont: IconDimCont, leader: IconLeader, paste: IconPaste, grip: IconStretch, window: IconWindow, ed: IconTextEdit,
 };
 
 export const NEW_LAYER = '__picad_new_layer__';
 
-const DRAW: Cmd[] = ['line', 'pline', 'rect', 'circle', 'arc', 'polygon', 'text', 'dimlin', 'dimali'];
-const EDIT: Cmd[] = ['move', 'copy', 'rotate', 'mirror', 'scale', 'offset', 'trim', 'extend', 'fillet', 'explode', 'erase'];
+const DRAW: Cmd[] = ['line', 'pline', 'rect', 'circle', 'arc', 'polygon', 'hatch', 'text', 'leader', 'paste'];
+const DIM: Cmd[] = ['dimlin', 'dimali', 'dimcont', 'dimrad', 'dimdia', 'dimang'];
+const EDIT: Cmd[] = ['move', 'copy', 'rotate', 'mirror', 'scale', 'stretch', 'offset', 'trim', 'extend', 'fillet', 'array', 'explode', 'ed', 'matchprop', 'erase'];
 
 /** Màu gợi ý khi tạo layer mới (RGB). */
 export const LAYER_COLORS = [0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0xffffff, 0xff7f00, 0x808080];
@@ -30,18 +35,19 @@ export function DrawBar(p: {
   tool: DrawTool; drawing: Drawing; fine: boolean; snapOn: boolean;
   text: string; setText: (s: string) => void; onSubmit: () => void;
   onSnap: () => void; onExit: () => void; onExport: () => void; onNewLayer: () => void; onChange: () => void;
+  onProps: () => void; onPlot: () => void; onDimStyle: () => void;
 }) {
   const t = p.tool, sk = t.sk;
-  const [tab, setTab] = useState<'draw' | 'edit'>('draw');
+  const [tab, setTab] = useState<'draw' | 'dim' | 'edit'>('draw');
   const inputRef = useRef<HTMLInputElement>(null);
   const idle = !t.cmd && !t.ask;
   const stage = t.stage;
   const showInput = p.fine || !!t.ask || stage === 'pt' || stage === 'val' || stage === 'txt';
-  const numeric = !t.freeText && (!!t.ask || stage === 'pt' || stage === 'val');
-  const selN = t.sel.size;
+  const numeric = !t.freeText && !t.ask?.text && (!!t.ask || stage === 'pt' || stage === 'val');
+  const selN = t.selCount;
 
   // bước nhập chữ / nhập số: tự đưa con trỏ vào ô nhập
-  const focusKey = t.ask ? 'ask' : stage === 'txt' || stage === 'val' ? t.cmd + stage : '';
+  const focusKey = t.ask ? 'ask' + t.ask.prompt : stage === 'txt' || stage === 'val' ? t.cmd + stage : '';
   useEffect(() => {
     if (focusKey) { inputRef.current?.focus(); inputRef.current?.select(); }
   }, [focusKey]);
@@ -74,7 +80,7 @@ export function DrawBar(p: {
 
   const info = t.cmd ? CMDS[t.cmd] : null;
   const Ic = t.cmd ? CMD_ICON[t.cmd] : null;
-  const list = tab === 'draw' ? DRAW : EDIT;
+  const list = tab === 'draw' ? DRAW : tab === 'dim' ? DIM : EDIT;
 
   return (
     <div class="measure draw">
@@ -83,6 +89,7 @@ export function DrawBar(p: {
           <div class="d-top">
             <div class="seg2 d-tabs">
               <button class={tab === 'draw' ? 'on' : ''} onClick={() => setTab('draw')}>Vẽ</button>
+              <button class={tab === 'dim' ? 'on' : ''} onClick={() => setTab('dim')}>K.thước</button>
               <button class={tab === 'edit' ? 'on' : ''} onClick={() => setTab('edit')}>Sửa{selN ? ` (${selN})` : ''}</button>
             </div>
             <label class="d-layer" title="Layer đang vẽ (đổi layer cho đối tượng đang chọn)">
@@ -91,7 +98,7 @@ export function DrawBar(p: {
                 const val = (e.target as HTMLSelectElement).value;
                 if (val === NEW_LAYER) { (e.target as HTMLSelectElement).value = sk.curLayer; p.onNewLayer(); return; }
                 sk.curLayer = val;
-                if (t.sel.size) sk.setLayer([...t.sel], val);
+                if (t.selCount) t.applyProps({ layer: val });
                 else sk.touch();
                 p.onChange();
               }}>
@@ -113,6 +120,18 @@ export function DrawBar(p: {
                 </button>
               );
             })}
+            {tab === 'dim' && (
+              <button class="cmd-btn" onClick={p.onDimStyle} title="Kiểu kích thước"><IconSettingsDim /><span>Kiểu KT</span></button>
+            )}
+            {tab === 'edit' && (
+              <>
+                <button class="cmd-btn" onClick={() => t.copyClip()} title="Chép (Ctrl+C) – dán được sang bản vẽ khác"><IconCopy /><span>Chép</span></button>
+                <button class="cmd-btn" onClick={p.onProps} title="Thuộc tính: layer, màu, kiểu nét, toạ độ"><IconProps /><span>Thuộc tính</span></button>
+              </>
+            )}
+            {tab === 'draw' && (
+              <button class="cmd-btn" onClick={p.onPlot} title="In ra PDF đúng tỉ lệ"><IconPrint /><span>In PDF</span></button>
+            )}
           </div>
         </>
       ) : (
@@ -187,6 +206,8 @@ export function DrawBar(p: {
     </div>
   );
 }
+
+const IconSettingsDim = IconDimCont;
 
 const fmtShort = (v: number) => (v >= 100 ? String(Math.round(v)) : String(+v.toFixed(2)));
 

@@ -81,7 +81,7 @@ self.onmessage = async (ev: MessageEvent<LoadRequest>) => {
     drawing.version = version;
     const transfer: Transferable[] = [];
     for (const s of drawing.spaces) {
-      for (const b of s.batches) transfer.push(b.lines.buffer, b.tris.buffer);
+      for (const b of s.batches) transfer.push(b.lines.buffer, b.tris.buffer, b.lineEnt.buffer, b.triEnt.buffer);
       const p = s.prims;
       transfer.push(p.segs.buffer, p.segEnt.buffer, p.segKind.buffer, p.arcs.buffer, p.arcEnt.buffer, p.pts.buffer, p.ptKind.buffer, p.ptEnt.buffer);
     }

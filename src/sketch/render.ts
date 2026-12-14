@@ -1,14 +1,26 @@
-/** Vẽ các đối tượng vẽ thêm (PiCAD Pro) lên canvas 2D. */
+/** Vẽ các đối tượng sửa được (PiCAD Pro) lên canvas 2D. */
 import { sweepOf } from '../geometry/math';
-import { FONT_FAMILY } from '../render/text';
-import { dimGeom, dimText, type SEnt, type Shape } from './model';
+import { FONT_FAMILY, drawTexts } from '../render/text';
+import type { Bounds, TextItem } from '../model/types';
+import { boundsOf, dimGeom, dimLabel, textBox, type SEnt, type Shape } from './model';
 
 export type MapFn = (x: number, y: number) => [number, number];
 
 /** Tỉ lệ chiều cao chữ hoa / cỡ chữ (như bộ vẽ chữ của bản vẽ gốc). */
 const CAP = 0.711;
 
-/** Thêm đường bao của đối tượng vào path hiện tại (không gồm chữ). */
+/** Mẫu nét đứt (px màn hình). */
+export const LINETYPES: Record<string, number[]> = {
+  dashed: [9, 5],
+  hidden: [4, 4],
+  center: [16, 4, 3, 4],
+  dot: [1.5, 4.5],
+};
+export const LINETYPE_NAME: Record<string, string> = {
+  '': 'Continuous – nét liền', dashed: 'DASHED – nét đứt', hidden: 'HIDDEN – nét khuất', center: 'CENTER – nét tâm', dot: 'DOT – nét chấm',
+};
+
+/** Thêm đường bao của đối tượng vào path hiện tại (không gồm chữ, vùng tô). */
 export function pathShape(ctx: CanvasRenderingContext2D, s: Shape, map: MapFn, scale: number) {
   switch (s.t) {
     case 'line': {
@@ -54,18 +66,45 @@ export function pathShape(ctx: CanvasRenderingContext2D, s: Shape, map: MapFn, s
       }
       break;
     }
-    case 'text':
+    case 'group':
+      for (const it of s.items) pathShape(ctx, it.s, map, scale);
+      break;
+    case 'fill': case 'text':
       break;
   }
 }
 
-/** Vẽ chữ của đối tượng (TEXT hoặc số kích thước). */
+/** Thêm các tam giác của vùng tô vào path hiện tại. */
+export function pathFill(ctx: CanvasRenderingContext2D, s: Shape, map: MapFn) {
+  if (s.t === 'group') { for (const it of s.items) pathFill(ctx, it.s, map); return; }
+  if (s.t !== 'fill' && s.t !== 'dim') return;
+  const p = s.t === 'dim' ? dimGeom(s).fills : s.pts;
+  for (let i = 0; i + 5 < p.length; i += 6) {
+    const [x1, y1] = map(p[i], p[i + 1]), [x2, y2] = map(p[i + 2], p[i + 3]), [x3, y3] = map(p[i + 4], p[i + 5]);
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.lineTo(x3, y3);
+    ctx.closePath();
+  }
+}
+
+/** Vẽ chữ của đối tượng theo cách đơn giản (dùng cho hình xem trước). */
 export function fillShapeText(ctx: CanvasRenderingContext2D, s: Shape, map: MapFn, scale: number) {
+  if (s.t === 'group') { for (const it of s.items) fillShapeText(ctx, it.s, map, scale); return; }
   if (s.t !== 'text' && s.t !== 'dim') return;
   const px = (s.h * scale) / CAP;
   if (px < 2.5) return;
   let x: number, y: number, rot: number, str: string;
   if (s.t === 'text') {
+    if (s.ex) {
+      // chữ có định dạng: vẽ khung thay cho chữ khi xem trước
+      const b = textBox(s);
+      ctx.beginPath();
+      for (let i = 0; i < 8; i += 2) { const [bx, by] = map(b[i], b[i + 1]); if (i) ctx.lineTo(bx, by); else ctx.moveTo(bx, by); }
+      ctx.closePath();
+      ctx.stroke();
+      return;
+    }
     [x, y] = map(s.x, s.y);
     rot = s.rot;
     str = s.s;
@@ -74,7 +113,7 @@ export function fillShapeText(ctx: CanvasRenderingContext2D, s: Shape, map: MapF
     const g = dimGeom(s);
     [x, y] = map(g.tx, g.ty);
     rot = g.rot;
-    str = dimText(g.len);
+    str = dimLabel(s);
     ctx.textAlign = 'center';
   }
   ctx.save();
@@ -89,61 +128,152 @@ export function fillShapeText(ctx: CanvasRenderingContext2D, s: Shape, map: MapF
 export interface SketchDrawOpts {
   /** Màu CSS của layer (null = layer đang ẩn). */
   colorOf(layer: string): string | null;
+  /** Màu RGB / FG_COLOR → CSS. */
+  css(color: number): string;
+  /** Màu (số) của layer – để vẽ chữ. */
+  layerColor(layer: string): number;
+  dark: boolean;
   selected?: Set<number>;
   /** Đối tượng đang rê chuột qua. */
   hot?: number;
+  /** Vùng đang nhìn (toạ độ bản vẽ) – bỏ qua đối tượng nằm ngoài. */
+  view?: Bounds;
 }
 
-/** Vẽ toàn bộ đối tượng; gom theo màu để ít lệnh vẽ. */
+interface Bucket { css: string; lt: string; paths: Shape[]; fills: Shape[] }
+
+const textItems = new WeakMap<Shape, TextItem>();
+
+function textItem(s: Extract<Shape, { t: 'text' }>, color: number): TextItem {
+  let it = textItems.get(s);
+  if (!it) {
+    const ex = s.ex;
+    it = {
+      x: s.x, y: s.y, rot: s.rot, h: s.h,
+      lines: ex ? ex.lines : [[{ t: s.s, h: s.h }]],
+      ha: ex?.ha ?? 0, va: ex?.va ?? 0, wrap: ex?.wrap ?? 0, lineH: ex?.lineH ?? s.h * 1.6, wf: ex?.wf ?? 1,
+      fit: ex?.fit, m: ex?.m, layer: 0, color, ent: -1,
+    };
+    textItems.set(s, it);
+  }
+  it.color = color;
+  return it;
+}
+
+const dimFills = new WeakMap<Shape, Shape>();
+function dimFill(s: Shape, f: number[]): Shape {
+  let o = dimFills.get(s);
+  if (!o) { o = { t: 'fill', pts: f }; dimFills.set(s, o); }
+  return o;
+}
+
+/** Vẽ toàn bộ đối tượng; gom theo màu và kiểu nét để ít lệnh vẽ. */
 export function drawSketch(ctx: CanvasRenderingContext2D, ents: SEnt[], map: MapFn, scale: number, o: SketchDrawOpts) {
   if (!ents.length) return;
-  const groups = new Map<string, SEnt[]>();
+  const buckets = new Map<string, Bucket>();
+  const texts: TextItem[] = [];
+  const dims: { s: Shape; css: string }[] = [];
   const sel: SEnt[] = [];
+  const vw = o.view;
+  const minSize = 0.6 / scale;
+  const put = (s: Shape, css: string, lt: string, color: number) => {
+    if (s.t === 'group') {
+      for (const it of s.items) {
+        if (it.c === undefined) put(it.s, css, lt, color);
+        else put(it.s, o.css(it.c), lt, it.c);
+      }
+      return;
+    }
+    if (s.t === 'text') { texts.push(textItem(s, color)); return; }
+    const key = css + '|' + lt;
+    let b = buckets.get(key);
+    if (!b) buckets.set(key, (b = { css, lt, paths: [], fills: [] }));
+    if (s.t === 'fill') b.fills.push(s);
+    else {
+      b.paths.push(s);
+      if (s.t === 'dim') {
+        dims.push({ s, css });
+        const f = dimGeom(s).fills;
+        if (f.length) b.fills.push(dimFill(s, f));
+      }
+    }
+  };
   for (const e of ents) {
-    const c = o.colorOf(e.layer);
-    if (!c) continue;
-    if (o.selected?.has(e.id) || e.id === o.hot) sel.push(e);
-    let g = groups.get(c);
-    if (!g) groups.set(c, (g = []));
-    g.push(e);
+    const lc = o.colorOf(e.layer);
+    if (!lc) continue;
+    const b = boundsOf(e.shape);
+    if (vw && (b.maxX < vw.minX || b.minX > vw.maxX || b.maxY < vw.minY || b.minY > vw.maxY)) continue;
+    const isSel = o.selected?.has(e.id) || e.id === o.hot;
+    if (isSel) sel.push(e);
+    // quá nhỏ trên màn hình: vẽ một chấm
+    if (!isSel && b.maxX - b.minX < minSize && b.maxY - b.minY < minSize && e.shape.t !== 'text') {
+      const css = e.color !== undefined ? o.css(e.color) : lc;
+      put({ t: 'line', x1: b.minX, y1: b.minY, x2: b.maxX, y2: b.maxY }, css, '', 0);
+      continue;
+    }
+    if (e.color !== undefined) put(e.shape, o.css(e.color), e.lt ?? '', e.color);
+    else put(e.shape, lc, e.lt ?? '', o.layerColor(e.layer));
   }
   ctx.save();
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.2;
   ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  for (const [c, list] of groups) {
-    ctx.strokeStyle = c;
-    ctx.fillStyle = c;
-    ctx.beginPath();
-    for (const e of list) pathShape(ctx, e.shape, map, scale);
-    ctx.stroke();
-    for (const e of list) fillShapeText(ctx, e.shape, map, scale);
+  ctx.lineCap = 'butt';
+  for (const b of buckets.values()) {
+    ctx.strokeStyle = b.css;
+    ctx.fillStyle = b.css;
+    if (b.fills.length) {
+      ctx.beginPath();
+      for (const s of b.fills) pathFill(ctx, s, map);
+      ctx.fill();
+    }
+    if (b.paths.length) {
+      ctx.setLineDash(LINETYPES[b.lt] ?? []);
+      ctx.beginPath();
+      for (const s of b.paths) pathShape(ctx, s, map, scale);
+      ctx.stroke();
+    }
+  }
+  ctx.setLineDash([]);
+  for (const d of dims) {
+    ctx.fillStyle = d.css;
+    fillShapeText(ctx, d.s, map, scale);
+  }
+  if (texts.length) {
+    const [e, f] = map(0, 0);
+    const dpr = ctx.getTransform().a || 1;
+    ctx.save();
+    drawTexts(ctx, texts, { a: scale, b: 0, c: 0, d: -scale, e, f }, dpr, { dark: o.dark, layerVisible: [true], minPx: 2.5 });
+    ctx.restore();
   }
   if (sel.length) {
     // đối tượng đang chọn: nét đứt màu cam + khung quanh chữ
     ctx.strokeStyle = '#ff9f1a';
-    ctx.fillStyle = '#ff9f1a';
-    ctx.lineWidth = 2.6;
+    ctx.fillStyle = 'rgba(255,159,26,0.28)';
+    ctx.lineWidth = 2.4;
     ctx.setLineDash([7, 5]);
     ctx.beginPath();
-    for (const e of sel) {
-      pathShape(ctx, e.shape, map, scale);
-      if (e.shape.t === 'text') {
-        const s = e.shape;
-        const w = textWidth(ctx, s.s, s.h);
-        const c = Math.cos(s.rot), sn = Math.sin(s.rot);
-        const q = (u: number, v: number) => map(s.x + u * c - v * sn, s.y + u * sn + v * c);
-        const pts = [q(0, -s.h * 0.25), q(w, -s.h * 0.25), q(w, s.h * 1.15), q(0, s.h * 1.15)];
-        ctx.moveTo(pts[0][0], pts[0][1]);
-        for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-        ctx.closePath();
-      }
-    }
+    for (const e of sel) pathSelection(ctx, e.shape, map, scale);
     ctx.stroke();
     ctx.setLineDash([]);
-    for (const e of sel) fillShapeText(ctx, e.shape, map, scale);
+    ctx.beginPath();
+    for (const e of sel) pathFill(ctx, e.shape, map);
+    ctx.fill();
+    ctx.fillStyle = '#ff9f1a';
+    for (const e of sel) if (e.shape.t === 'dim') fillShapeText(ctx, e.shape, map, scale);
   }
   ctx.restore();
+}
+
+/** Đường bao dùng để tô sáng đối tượng đang chọn (nét + khung chữ). */
+export function pathSelection(ctx: CanvasRenderingContext2D, s: Shape, map: MapFn, scale: number) {
+  if (s.t === 'group') { for (const it of s.items) pathSelection(ctx, it.s, map, scale); return; }
+  if (s.t === 'text') {
+    const b = textBox(s);
+    for (let i = 0; i < 8; i += 2) { const [x, y] = map(b[i], b[i + 1]); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+    ctx.closePath();
+    return;
+  }
+  pathShape(ctx, s, map, scale);
 }
 
 /** Bề rộng thật của chữ (đơn vị bản vẽ), đo bằng font đang dùng. */

@@ -2,7 +2,7 @@
 
 export const APP_NAME = 'PiCAD';
 export const AUTHOR = 'Nguyễn Văn Quang';
-export const APP_VERSION = '2.1.0';
+export const APP_VERSION = '3.0.0';
 /** Địa chỉ bản web (GitHub Pages) để gửi cho bạn bè từ bản APK / bản cài máy tính. */
 export const WEB_URL = 'https://nvquang195-source.github.io/picad/';
 
@@ -82,28 +82,38 @@ export const DRAW_SHORTCUTS: [string, string][] = [
   ['REC / POL', 'RECTANG hình chữ nhật / POLYGON đa giác đều'],
   ['C', 'CIRCLE – đường tròn (gõ số = bán kính, D = đường kính)'],
   ['A', 'ARC – cung tròn qua 3 điểm'],
-  ['T', 'TEXT – chữ'],
-  ['DLI / DAL', 'Kích thước ngang-đứng / theo phương xiên'],
+  ['H', 'HATCH – tô mặt cắt / tô đặc: nhấp vào trong hình kín (P đổi mẫu, S đổi khoảng cách, V tự vẽ đường bao)'],
+  ['T / ED', 'TEXT viết chữ / TEXTEDIT sửa chữ, sửa số kích thước (hoặc nhấp đúp vào chữ)'],
+  ['DLI / DAL / DCO', 'Kích thước ngang-đứng / xiên / nối tiếp kích thước trước'],
+  ['DRA / DDI / DAN', 'Kích thước bán kính / đường kính / góc'],
+  ['LE', 'LEADER – mũi tên ghi chú'],
+  ['D', 'DIMSTYLE – kiểu kích thước: đầu mũi tên, số lẻ, hệ số'],
   ['M / CO', 'MOVE di chuyển / COPY sao chép'],
   ['RO / MI / SC', 'ROTATE xoay / MIRROR đối xứng / SCALE tỉ lệ'],
+  ['S', 'STRETCH – kéo giãn: khoanh các đỉnh cần kéo rồi chỉ hướng'],
+  ['AR', 'ARRAY – nhân bản theo hàng × cột hoặc quanh tâm'],
   ['O', 'OFFSET – tạo nét song song'],
   ['TR / EX', 'TRIM cắt / EXTEND kéo dài'],
   ['F', 'FILLET – bo góc hai đường thẳng (R = đổi bán kính, 0 = nối nhọn)'],
+  ['MA', 'MATCHPROP – chép layer, màu, kiểu nét từ đối tượng này sang đối tượng khác'],
+  ['PR / Ctrl+1', 'Bảng thuộc tính: layer, màu, kiểu nét, toạ độ, kích thước'],
+  ['X', 'EXPLODE – phá block, polyline, kích thước, hatch'],
+  ['E / Delete', 'ERASE – xoá (cả đối tượng của bản vẽ gốc)'],
+  ['Ctrl+C / Ctrl+X / Ctrl+V', 'Chép / cắt / dán – dán được sang bản vẽ khác'],
+  ['PLOT / Ctrl+P', 'In ra PDF đúng tỉ lệ'],
   ['Z', 'ZOOM – xem toàn bộ bản vẽ'],
   ['LA / DI / AA', 'Bảng layer / đo khoảng cách / đo diện tích'],
   ['SAVE / NEW / OPEN', 'Xuất DXF / bản vẽ mới / mở file'],
-  ['X', 'EXPLODE – phá polyline, kích thước'],
-  ['E / Delete', 'ERASE – xoá'],
   ['Enter / Space / chuột phải', 'Kết thúc, hoặc lặp lại lệnh vừa dùng'],
   ['Esc', 'Huỷ lệnh, bỏ chọn, thoát chế độ vẽ'],
   ['Ctrl+Z / Ctrl+Y', 'Hoàn tác / làm lại'],
-  ['F8', 'Ortho – chỉ vẽ ngang / đứng'],
+  ['F8 / F10', 'Ortho (chỉ ngang, đứng) / Polar tracking (bám góc 90°, 45°, 30°, 15°)'],
   ['F3', 'Bật/tắt bắt điểm'],
   ['5000', 'Độ dài theo hướng con trỏ'],
   ['3000,2000', 'Toạ độ tương đối so với điểm trước (ΔX, ΔY)'],
   ['#100,200', 'Toạ độ tuyệt đối'],
   ['5000<45', 'Độ dài và góc (độ)'],
-  ['Ctrl+A', 'Chọn tất cả nét đã vẽ'],
+  ['Ctrl+A', 'Chọn tất cả'],
 ];
 
 export const ERR_DWG_HELP =

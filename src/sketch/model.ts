@@ -2,11 +2,12 @@
  * PiCAD Pro – các đối tượng do người dùng vẽ thêm (nằm trên bản vẽ gốc).
  * Mỗi đối tượng là bất biến: sửa = tạo đối tượng mới, nhờ vậy hoàn tác chỉ cần giữ lại mảng cũ.
  */
+import earcut from 'earcut';
 import {
   TAU, angleOnArc, apply, arcArc, closestOnArc, closestOnSeg, det, normAngle, segArc, segSeg, sweepOf,
   type Arc, type Mat, type P,
 } from '../geometry/math';
-import type { Bounds, Prims } from '../model/types';
+import type { Bounds, Prims, TextRun } from '../model/types';
 import { PtKind } from '../model/types';
 
 export type Shape =
@@ -15,18 +16,57 @@ export type Shape =
   | { t: 'circle'; cx: number; cy: number; r: number }
   /** Cung ngược chiều kim đồng hồ từ a0 tới a1 (radian). */
   | { t: 'arc'; cx: number; cy: number; r: number; a0: number; a1: number }
-  | { t: 'text'; x: number; y: number; h: number; rot: number; s: string }
+  | { t: 'text'; x: number; y: number; h: number; rot: number; s: string; ex?: TextEx }
+  /** Vùng tô đặc: danh sách tam giác (x,y × 3 mỗi tam giác). */
+  | { t: 'fill'; pts: number[] }
+  /** Khối: nhiều đối tượng con di chuyển cùng nhau (block, kích thước, hatch của bản vẽ gốc…). */
+  | { t: 'group'; items: GItem[]; name?: string }
   /**
    * Kích thước: đo khoảng cách p1–p2 theo phương `ang` (0 = ngang, π/2 = đứng, hoặc dọc theo p1p2),
    * đường kích thước đi qua điểm (px,py). `h` là chiều cao chữ.
    */
-  | { t: 'dim'; x1: number; y1: number; x2: number; y2: number; px: number; py: number; ang: number; h: number };
+  | {
+    t: 'dim'; x1: number; y1: number; x2: number; y2: number; px: number; py: number; ang: number; h: number;
+    /** Đầu mũi: không có / 0 = gạch chéo (kiến trúc), 1 = mũi tên đặc, 2 = chấm tròn. */
+    ar?: number;
+    /** Chữ ghi đè (không có = số đo). */
+    tx?: string;
+    /** Số chữ số thập phân (không có = tự động). */
+    pr?: number;
+    /** Hệ số nhân số đo (DIMLFAC). */
+    lf?: number;
+  };
+
+/** Kiểu kích thước đang dùng cho kích thước mới. */
+export interface DimStyle { ar: number; pr: number; lf: number }
+export const DIM_DEFAULT: DimStyle = { ar: 0, pr: -1, lf: 1 };
+
+/** Định dạng chữ giữ lại từ bản vẽ gốc (căn lề, nhiều dòng, hệ số rộng…). */
+export interface TextEx {
+  lines: TextRun[][];
+  /** Căn ngang: 0 trái, 1 giữa, 2 phải. */
+  ha: number;
+  /** Căn dọc: 0 chân chữ, 1 đáy, 2 giữa, 3 đỉnh. */
+  va: number;
+  wrap: number;
+  lineH: number;
+  wf: number;
+  fit?: number;
+  m?: boolean;
+}
+
+/** Một đối tượng con trong khối; `c` là màu riêng (RGB hoặc FG_COLOR), không có thì theo khối. */
+export interface GItem { s: Shape; c?: number }
 
 export interface SEnt {
   id: number;
   /** Tên layer. */
   layer: string;
   shape: Shape;
+  /** Màu riêng (RGB hoặc FG_COLOR); không có = theo layer. */
+  color?: number;
+  /** Kiểu nét: không có = liền; 'dashed' đứt, 'center' tâm, 'hidden' khuất, 'dot' chấm. */
+  lt?: string;
 }
 
 export interface SketchData {
@@ -36,6 +76,11 @@ export interface SketchData {
   layers: { name: string; color: number }[];
   curLayer?: string;
   textH?: number;
+  dim?: DimStyle;
+  /** Các đối tượng của bản vẽ gốc đã bị ẩn (đã xoá hoặc đã chuyển thành đối tượng sửa được). */
+  hidden?: number[];
+  /** Số đối tượng của bản vẽ gốc lúc lưu – để biết `hidden` còn khớp không. */
+  baseN?: number;
 }
 
 /* ------------------------------ hình học ------------------------------ */
@@ -49,9 +94,36 @@ export interface DimGeom {
   tx: number; ty: number; rot: number;
   /** Các đoạn thẳng cần vẽ (x1,y1,x2,y2,...). */
   segs: number[];
+  /** Tam giác tô đặc (mũi tên, chấm). */
+  fills: number[];
 }
 
-export function dimGeom(s: Extract<Shape, { t: 'dim' }>): DimGeom {
+type DimShape = Extract<Shape, { t: 'dim' }>;
+const dimCache = new WeakMap<DimShape, DimGeom>();
+
+export function dimGeom(s: DimShape): DimGeom {
+  let g = dimCache.get(s);
+  if (!g) { g = computeDim(s); dimCache.set(s, g); }
+  return g;
+}
+
+/** Mũi tên đặc: đỉnh tại (x,y), thân chạy theo hướng (ux,uy). */
+export function arrowTri(x: number, y: number, ux: number, uy: number, h: number): number[] {
+  const L = h, w = h / 6;
+  return [x, y, x + ux * L - uy * w, y + uy * L + ux * w, x + ux * L + uy * w, y + uy * L - ux * w];
+}
+
+/** Chấm tròn đặc (8 tam giác). */
+export function dotTris(x: number, y: number, r: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i * TAU) / 8, b = ((i + 1) * TAU) / 8;
+    out.push(x, y, x + r * Math.cos(a), y + r * Math.sin(a), x + r * Math.cos(b), y + r * Math.sin(b));
+  }
+  return out;
+}
+
+function computeDim(s: DimShape): DimGeom {
   const ux = Math.cos(s.ang), uy = Math.sin(s.ang);
   const nx = -uy, ny = ux;
   const o1 = (s.px - s.x1) * nx + (s.py - s.y1) * ny;
@@ -69,19 +141,31 @@ export function dimGeom(s: Extract<Shape, { t: 'dim' }>): DimGeom {
   };
   if (Math.abs(o1) > 1e-9) ext(s.x1, s.y1, o1);
   if (Math.abs(o2) > 1e-9) ext(s.x2, s.y2, o2);
-  // đường kích thước (vượt 2 đầu một chút) + 2 nét gạch chéo
-  const e = h * 0.5;
+  const fills: number[] = [];
   const dir = (d2[0] - d1[0]) * ux + (d2[1] - d1[1]) * uy >= 0 ? 1 : -1;
-  segs.push(d1[0] - ux * e * dir, d1[1] - uy * e * dir, d2[0] + ux * e * dir, d2[1] + uy * e * dir);
-  const tk = h * 0.45;
-  const tx = (ux + nx) * tk * Math.SQRT1_2, ty = (uy + ny) * tk * Math.SQRT1_2;
-  segs.push(d1[0] - tx, d1[1] - ty, d1[0] + tx, d1[1] + ty, d2[0] - tx, d2[1] - ty, d2[0] + tx, d2[1] + ty);
+  if (s.ar === 1 || s.ar === 2) {
+    // mũi tên đặc hoặc chấm tròn: đường kích thước dừng đúng ở đường gióng
+    segs.push(d1[0], d1[1], d2[0], d2[1]);
+    if (s.ar === 1) {
+      const inside = len > 2.5 * h ? 1 : -1;
+      fills.push(...arrowTri(d1[0], d1[1], ux * dir * inside, uy * dir * inside, h));
+      fills.push(...arrowTri(d2[0], d2[1], -ux * dir * inside, -uy * dir * inside, h));
+      if (inside < 0) segs.push(d1[0], d1[1], d1[0] - ux * dir * 2 * h, d1[1] - uy * dir * 2 * h, d2[0], d2[1], d2[0] + ux * dir * 2 * h, d2[1] + uy * dir * 2 * h);
+    } else fills.push(...dotTris(d1[0], d1[1], h * 0.22), ...dotTris(d2[0], d2[1], h * 0.22));
+  } else {
+    // đường kích thước (vượt 2 đầu một chút) + 2 nét gạch chéo
+    const e = h * 0.5;
+    segs.push(d1[0] - ux * e * dir, d1[1] - uy * e * dir, d2[0] + ux * e * dir, d2[1] + uy * e * dir);
+    const tk = h * 0.45;
+    const tx = (ux + nx) * tk * Math.SQRT1_2, ty = (uy + ny) * tk * Math.SQRT1_2;
+    segs.push(d1[0] - tx, d1[1] - ty, d1[0] + tx, d1[1] + ty, d2[0] - tx, d2[1] - ty, d2[0] + tx, d2[1] + ty);
+  }
   // chữ luôn đọc được từ dưới hoặc từ bên phải
   let rot = normAngle(s.ang);
   if (rot > Math.PI / 2 + 1e-6 && rot <= Math.PI * 1.5 + 1e-6) rot -= Math.PI;
   const vx = -Math.sin(rot), vy = Math.cos(rot);
   return {
-    d1, d2, len, rot, segs,
+    d1, d2, len, rot, segs, fills,
     tx: (d1[0] + d2[0]) / 2 + vx * h * 0.35,
     ty: (d1[1] + d2[1]) / 2 + vy * h * 0.35,
   };
@@ -91,6 +175,23 @@ export function dimGeom(s: Extract<Shape, { t: 'dim' }>): DimGeom {
 export function dimText(len: number): string {
   const r = Math.abs(len) >= 100 ? Math.round(len) : Math.round(len * 100) / 100;
   return String(r);
+}
+
+/** Số đo dạng chữ với số chữ số thập phân cho trước (-1 = tự động như AutoCAD). */
+export function fmtDim(v: number, pr = -1): string {
+  if (pr < 0) return dimText(v);
+  return v.toFixed(Math.min(8, pr));
+}
+
+/** Chữ hiện trên kích thước (số đo × hệ số, hoặc chữ ghi đè; <> = số đo). */
+export function dimLabel(s: DimShape): string {
+  const val = fmtDim(dimGeom(s).len * (s.lf ?? 1), s.pr ?? -1);
+  return s.tx ? s.tx.replace('<>', val) : val;
+}
+
+/** Chữ căn giữa tại (x,y) – dùng cho kích thước bán kính, góc, ghi chú. */
+export function centredText(x: number, y: number, h: number, rot: number, str: string, ha = 1): TextShape {
+  return { t: 'text', x, y, h, rot, s: str, ex: { lines: [[{ t: str, h }]], ha, va: 0, wrap: 0, lineH: h * 1.6, wf: 1 } };
 }
 
 /** Bề rộng ước lượng của chữ (đơn vị bản vẽ) – dùng để chọn, tính khung bao. */
@@ -116,18 +217,73 @@ export function geomOf(s: Shape): Geom {
     case 'circle': return { segs: [], arcs: [{ cx: s.cx, cy: s.cy, r: s.r, a0: 0, a1: TAU }] };
     case 'arc': return { segs: [], arcs: [{ cx: s.cx, cy: s.cy, r: s.r, a0: s.a0, a1: s.a1 }] };
     case 'dim': return { segs: dimGeom(s).segs, arcs: [] };
-    case 'text': return { segs: [], arcs: [] };
+    case 'text': case 'fill': return { segs: [], arcs: [] };
+    case 'group': {
+      const g: Geom = { segs: [], arcs: [] };
+      for (const it of s.items) {
+        const c = geomOf(it.s);
+        for (const v of c.segs) g.segs.push(v);
+        for (const a of c.arcs) g.arcs.push(a);
+      }
+      return g;
+    }
   }
 }
 
-/** 4 góc khung chữ (đã xoay). */
-export function textBox(s: Extract<Shape, { t: 'text' }>, w = textWidthApprox(s.s, s.h)): number[] {
-  const c = Math.cos(s.rot), sn = Math.sin(s.rot);
-  const q = (u: number, v: number) => [s.x + u * c - v * sn, s.y + u * sn + v * c];
-  return [...q(0, -s.h * 0.25), ...q(w, -s.h * 0.25), ...q(w, s.h * 1.1), ...q(0, s.h * 1.1)];
+type TextShape = Extract<Shape, { t: 'text' }>;
+
+/** Khung chữ trong hệ toạ độ của chữ (u dọc theo chữ, v hướng lên): [u0, v0, rộng, cao]. */
+export function textRect(s: TextShape): [number, number, number, number] {
+  const ex = s.ex;
+  if (!ex) return [0, -s.h * 0.25, textWidthApprox(s.s, s.h), s.h * 1.35];
+  let chars = 1;
+  for (const l of ex.lines) chars = Math.max(chars, l.reduce((n, r) => n + r.t.length * (r.h / s.h || 1), 0));
+  let w = ex.fit ?? chars * s.h * 0.72 * (ex.wf || 1);
+  if (ex.wrap > 0 && ex.m) w = Math.min(w, ex.wrap);
+  const n = Math.max(1, ex.lines.length);
+  const H = (n - 1) * ex.lineH + s.h;
+  const u0 = ex.ha === 0 ? 0 : ex.ha === 1 ? -w / 2 : -w;
+  let v0: number;
+  if (ex.m) v0 = ex.va === 3 ? -H : ex.va === 2 ? -H / 2 : 0;
+  else v0 = (ex.va === 0 ? 0 : ex.va === 1 ? 0.3 * s.h : ex.va === 2 ? -s.h / 2 : -s.h) - (n - 1) * ex.lineH;
+  return [u0, v0 - s.h * 0.2, w, H + s.h * 0.3];
 }
 
+/** Nội dung chữ dạng một chuỗi (các dòng nối bằng \\P). */
+export function textString(s: TextShape): string {
+  return s.ex ? s.ex.lines.map((l) => l.map((r) => r.t).join('')).join('\\P') : s.s;
+}
+
+/** Đổi nội dung chữ (giữ căn lề, chiều cao). */
+export function withText(s: TextShape, str: string): TextShape {
+  if (!s.ex) return { ...s, s: str };
+  const lines = str.split(/\\P/i).map((t) => [{ t, h: s.h }]);
+  return { ...s, s: str, ex: { ...s.ex, lines, fit: undefined } };
+}
+
+/** 4 góc khung chữ (đã xoay). */
+export function textBox(s: TextShape, w?: number): number[] {
+  const c = Math.cos(s.rot), sn = Math.sin(s.rot);
+  const q = (u: number, v: number) => [s.x + u * c - v * sn, s.y + u * sn + v * c];
+  const [u0, v0, rw, H] = textRect(s);
+  const W = w !== undefined && !s.ex ? w : rw;
+  return [...q(u0, v0), ...q(u0 + W, v0), ...q(u0 + W, v0 + H), ...q(u0, v0 + H)];
+}
+
+const boundsCache = new WeakMap<Shape, Bounds>();
+
+/** Khung bao (có nhớ đệm – đối tượng là bất biến). */
 export function boundsOf(s: Shape): Bounds {
+  let b = boundsCache.get(s);
+  if (!b) { b = computeBounds(s); boundsCache.set(s, b); }
+  return b;
+}
+
+function computeBounds(s: Shape): Bounds {
+  if (s.t === 'group') {
+    const b = unionBounds(s.items.map((it) => boundsOf(it.s)));
+    return b ?? { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+  }
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   const add = (x: number, y: number) => {
     if (x < minX) minX = x; if (x > maxX) maxX = x;
@@ -136,6 +292,8 @@ export function boundsOf(s: Shape): Bounds {
   if (s.t === 'text') {
     const b = textBox(s);
     for (let i = 0; i < 8; i += 2) add(b[i], b[i + 1]);
+  } else if (s.t === 'fill') {
+    for (let i = 0; i + 1 < s.pts.length; i += 2) add(s.pts[i], s.pts[i + 1]);
   } else {
     const g = geomOf(s);
     for (let i = 0; i < g.segs.length; i += 2) add(g.segs[i], g.segs[i + 1]);
@@ -160,6 +318,8 @@ export function unionBounds(list: Bounds[]): Bounds | null {
   if (!list.length) return null;
   const b = { ...list[0] };
   for (const o of list) {
+    if (!isFinite(o.minX)) continue;
+    if (!isFinite(b.minX)) { b.minX = o.minX; b.minY = o.minY; b.maxX = o.maxX; b.maxY = o.maxY; continue; }
     b.minX = Math.min(b.minX, o.minX); b.minY = Math.min(b.minY, o.minY);
     b.maxX = Math.max(b.maxX, o.maxX); b.maxY = Math.max(b.maxY, o.maxY);
   }
@@ -171,9 +331,37 @@ export function distTo(s: Shape, x: number, y: number): number {
   if (s.t === 'text') {
     const c = Math.cos(-s.rot), sn = Math.sin(-s.rot);
     const u = (x - s.x) * c - (y - s.y) * sn, v = (x - s.x) * sn + (y - s.y) * c;
-    const w = textWidthApprox(s.s, s.h);
-    const dx = Math.max(-u, 0, u - w), dy = Math.max(-s.h * 0.25 - v, 0, v - s.h * 1.1);
+    const [u0, v0, w, H] = textRect(s);
+    const dx = Math.max(u0 - u, 0, u - u0 - w), dy = Math.max(v0 - v, 0, v - v0 - H);
     return Math.hypot(dx, dy);
+  }
+  if (s.t === 'group') {
+    const b = boundsOf(s);
+    // xa khung bao thì khỏi xét từng nét
+    const far = Math.max(b.minX - x, 0, x - b.maxX, b.minY - y, 0, y - b.maxY);
+    let d = Infinity;
+    for (const it of s.items) {
+      const bi = boundsOf(it.s);
+      const lo = Math.hypot(Math.max(bi.minX - x, 0, x - bi.maxX), Math.max(bi.minY - y, 0, y - bi.maxY));
+      if (lo >= d) continue;
+      d = Math.min(d, distTo(it.s, x, y));
+    }
+    return Math.max(d, far);
+  }
+  if (s.t === 'fill') {
+    const p = s.pts;
+    let d = Infinity;
+    for (let i = 0; i + 5 < p.length; i += 6) {
+      const d1 = (p[i + 2] - p[i]) * (y - p[i + 1]) - (p[i + 3] - p[i + 1]) * (x - p[i]);
+      const d2 = (p[i + 4] - p[i + 2]) * (y - p[i + 3]) - (p[i + 5] - p[i + 3]) * (x - p[i + 2]);
+      const d3 = (p[i] - p[i + 4]) * (y - p[i + 5]) - (p[i + 1] - p[i + 5]) * (x - p[i + 4]);
+      if ((d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0)) return 0;
+      for (let k = 0; k < 6; k += 2) {
+        const c = closestOnSeg(x, y, p[i + k], p[i + k + 1], p[i + (k + 2) % 6], p[i + (k + 3) % 6]);
+        d = Math.min(d, Math.hypot(c[0] - x, c[1] - y));
+      }
+    }
+    return d;
   }
   const g = geomOf(s);
   let d = Infinity;
@@ -197,6 +385,16 @@ function flatten(s: Shape): number[][] {
   if (s.t === 'text') {
     const b = textBox(s);
     return [[...b, b[0], b[1]]];
+  }
+  if (s.t === 'fill') {
+    const o: number[][] = [];
+    for (let i = 0; i + 5 < s.pts.length; i += 6) o.push([...s.pts.slice(i, i + 6), s.pts[i], s.pts[i + 1]]);
+    return o;
+  }
+  if (s.t === 'group') {
+    const o: number[][] = [];
+    for (const it of s.items) for (const pl of flatten(it.s)) o.push(pl);
+    return o;
   }
   const g = geomOf(s);
   const out: number[][] = [];
@@ -265,11 +463,22 @@ export function transformShape(s: Shape, m: Mat): Shape {
       const [x, y] = apply(m, s.x, s.y);
       // khi lật, giữ chữ đọc xuôi (như MIRRTEXT = 0)
       const rot = flip ? s.rot : normAngle(dirAng(s.rot));
-      return { t: 'text', x, y, h: s.h * k, rot, s: s.s };
+      const ex = s.ex && k !== 1 ? {
+        ...s.ex, lines: s.ex.lines.map((l) => l.map((r) => ({ ...r, h: r.h * k }))),
+        wrap: s.ex.wrap * k, lineH: s.ex.lineH * k, fit: s.ex.fit !== undefined ? s.ex.fit * k : undefined,
+      } : s.ex;
+      return ex ? { t: 'text', x, y, h: s.h * k, rot, s: s.s, ex } : { t: 'text', x, y, h: s.h * k, rot, s: s.s };
     }
+    case 'fill': {
+      const pts: number[] = [];
+      for (let i = 0; i + 1 < s.pts.length; i += 2) pts.push(...apply(m, s.pts[i], s.pts[i + 1]));
+      return { t: 'fill', pts };
+    }
+    case 'group':
+      return { t: 'group', name: s.name, items: s.items.map((it) => (it.c === undefined ? { s: transformShape(it.s, m) } : { s: transformShape(it.s, m), c: it.c })) };
     case 'dim': {
       const [x1, y1] = apply(m, s.x1, s.y1), [x2, y2] = apply(m, s.x2, s.y2), [px, py] = apply(m, s.px, s.py);
-      return { t: 'dim', x1, y1, x2, y2, px, py, ang: dirAng(s.ang), h: s.h * k };
+      return { ...s, x1, y1, x2, y2, px, py, ang: dirAng(s.ang), h: s.h * k };
     }
   }
 }
@@ -382,9 +591,8 @@ export function explodeShape(s: Shape): Shape[] | null {
     const d = dimGeom(s);
     const out: Shape[] = [];
     for (let i = 0; i < d.segs.length; i += 4) out.push({ t: 'line', x1: d.segs[i], y1: d.segs[i + 1], x2: d.segs[i + 2], y2: d.segs[i + 3] });
-    const txt = dimText(d.len);
-    const w = textWidthApprox(txt, s.h);
-    out.push({ t: 'text', x: d.tx - (Math.cos(d.rot) * w) / 2, y: d.ty - (Math.sin(d.rot) * w) / 2, h: s.h, rot: d.rot, s: txt });
+    if (d.fills.length) out.push({ t: 'fill', pts: d.fills.slice() });
+    out.push(centredText(d.tx, d.ty, s.h, d.rot, dimLabel(s)));
     return out;
   }
   return null;
@@ -517,28 +725,228 @@ export function buildPrims(ents: SEnt[]): Prims {
   };
 }
 
+/* ------------------------------ tay nắm (grip) ------------------------------ */
+
+/** Các điểm nắm của đối tượng (x,y nối tiếp). */
+export function gripsOf(s: Shape): number[] {
+  switch (s.t) {
+    case 'line': return [s.x1, s.y1, s.x2, s.y2, (s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2];
+    case 'pline': return s.pts.slice();
+    case 'circle': return [s.cx, s.cy, s.cx + s.r, s.cy, s.cx, s.cy + s.r, s.cx - s.r, s.cy, s.cx, s.cy - s.r];
+    case 'arc': {
+      const am = s.a0 + sweepOf(s.a0, s.a1) / 2;
+      return [
+        s.cx + s.r * Math.cos(s.a0), s.cy + s.r * Math.sin(s.a0), s.cx + s.r * Math.cos(s.a1), s.cy + s.r * Math.sin(s.a1),
+        s.cx + s.r * Math.cos(am), s.cy + s.r * Math.sin(am), s.cx, s.cy,
+      ];
+    }
+    case 'text': return [s.x, s.y];
+    case 'dim': { const d = dimGeom(s); return [s.x1, s.y1, s.x2, s.y2, (d.d1[0] + d.d2[0]) / 2, (d.d1[1] + d.d2[1]) / 2]; }
+    case 'fill': case 'group': { const b = boundsOf(s); return [b.minX, b.minY]; }
+  }
+}
+
+/** Kéo điểm nắm thứ i tới (x,y). */
+export function moveGrip(s: Shape, i: number, x: number, y: number): Shape {
+  const g = gripsOf(s);
+  const dx = x - g[2 * i], dy = y - g[2 * i + 1];
+  const shift = () => transformShape(s, { a: 1, b: 0, c: 0, d: 1, e: dx, f: dy });
+  switch (s.t) {
+    case 'line':
+      if (i === 0) return { ...s, x1: x, y1: y };
+      if (i === 1) return { ...s, x2: x, y2: y };
+      return shift();
+    case 'pline': { const pts = s.pts.slice(); pts[2 * i] = x; pts[2 * i + 1] = y; return { ...s, pts }; }
+    case 'circle': {
+      if (i === 0) return shift();
+      const r = Math.hypot(x - s.cx, y - s.cy);
+      return r > 1e-12 ? { ...s, r } : s;
+    }
+    case 'arc': {
+      if (i === 3) return shift();
+      const q = g.slice(0, 6);
+      q[2 * i] = x; q[2 * i + 1] = y;
+      // giữ chiều cung: đầu – giữa – cuối
+      const a = arc3(q[0], q[1], q[4], q[5], q[2], q[3]);
+      return a ?? s;
+    }
+    case 'dim':
+      if (i === 0) return { ...s, x1: x, y1: y };
+      if (i === 1) return { ...s, x2: x, y2: y };
+      return { ...s, px: x, py: y };
+    default: return shift();
+  }
+}
+
+/** STRETCH: các điểm nằm trong khung r dời đi (dx,dy), phần còn lại giữ nguyên. */
+export function stretchShape(s: Shape, r: Bounds, dx: number, dy: number): Shape {
+  const inR = (x: number, y: number) => x >= r.minX && x <= r.maxX && y >= r.minY && y <= r.maxY;
+  const shift = () => transformShape(s, { a: 1, b: 0, c: 0, d: 1, e: dx, f: dy });
+  switch (s.t) {
+    case 'line': {
+      const a = inR(s.x1, s.y1), b = inR(s.x2, s.y2);
+      if (!a && !b) return s;
+      return { t: 'line', x1: s.x1 + (a ? dx : 0), y1: s.y1 + (a ? dy : 0), x2: s.x2 + (b ? dx : 0), y2: s.y2 + (b ? dy : 0) };
+    }
+    case 'pline': {
+      const pts = s.pts.slice();
+      let any = false;
+      for (let i = 0; i < pts.length; i += 2) if (inR(pts[i], pts[i + 1])) { pts[i] += dx; pts[i + 1] += dy; any = true; }
+      return any ? { ...s, pts } : s;
+    }
+    case 'circle': return inR(s.cx, s.cy) ? shift() : s;
+    case 'arc': {
+      const g = gripsOf(s);
+      const a = inR(g[0], g[1]), b = inR(g[2], g[3]);
+      if (a && b) return shift();
+      if (!a && !b) return s;
+      // một đầu nằm trong khung: giữ đầu kia và điểm giữa cung
+      const n = a ? arc3(g[0] + dx, g[1] + dy, g[4], g[5], g[2], g[3]) : arc3(g[0], g[1], g[4], g[5], g[2] + dx, g[3] + dy);
+      return n ?? s;
+    }
+    case 'text': return inR(s.x, s.y) ? shift() : s;
+    case 'dim': {
+      const a = inR(s.x1, s.y1), b = inR(s.x2, s.y2), c = inR(s.px, s.py);
+      if (!a && !b && !c) return s;
+      return {
+        ...s, x1: s.x1 + (a ? dx : 0), y1: s.y1 + (a ? dy : 0), x2: s.x2 + (b ? dx : 0), y2: s.y2 + (b ? dy : 0),
+        px: s.px + (c ? dx : 0), py: s.py + (c ? dy : 0),
+      };
+    }
+    case 'fill': case 'group': {
+      const b = boundsOf(s);
+      return b.minX >= r.minX && b.maxX <= r.maxX && b.minY >= r.minY && b.maxY <= r.maxY ? shift() : s;
+    }
+  }
+}
+
+/* ------------------------------ tô mặt cắt (hatch) ------------------------------ */
+
+/** Đường bao kín của đối tượng dưới dạng đa giác (x,y nối tiếp); null nếu không kín. */
+export function loopOf(s: Shape): number[] | null {
+  if (s.t === 'pline') {
+    if (s.pts.length < 6) return null;
+    const n = s.pts.length;
+    const joined = Math.hypot(s.pts[0] - s.pts[n - 2], s.pts[1] - s.pts[n - 1]) < 1e-9;
+    if (!s.closed && !joined) return null;
+    return joined ? s.pts.slice(0, n - 2) : s.pts.slice();
+  }
+  if (s.t === 'circle') {
+    const out: number[] = [];
+    for (let i = 0; i < 96; i++) out.push(s.cx + s.r * Math.cos((i * TAU) / 96), s.cy + s.r * Math.sin((i * TAU) / 96));
+    return out;
+  }
+  return null;
+}
+
+export type HatchPat = 'solid' | 'ansi31' | 'ansi37' | 'horiz' | 'vert';
+export const HATCH_NAME: Record<HatchPat, string> = {
+  solid: 'SOLID – tô đặc', ansi31: 'ANSI31 – gạch chéo 45°', ansi37: 'ANSI37 – gạch chéo đan', horiz: 'Gạch ngang', vert: 'Gạch đứng',
+};
+
+/** Các đoạn song song (góc ang, cách nhau gap) nằm trong đa giác. */
+function hatchLines(loop: number[], ang: number, gap: number, out: GItem[]) {
+  const c = Math.cos(ang), sn = Math.sin(ang);
+  // đổi sang hệ toạ độ có trục u dọc theo nét gạch
+  const n = loop.length / 2;
+  const U: number[] = [], V: number[] = [];
+  let vmin = Infinity, vmax = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const x = loop[2 * i], y = loop[2 * i + 1];
+    U.push(x * c + y * sn);
+    const v = -x * sn + y * c;
+    V.push(v);
+    if (v < vmin) vmin = v;
+    if (v > vmax) vmax = v;
+  }
+  if (!(gap > 0) || (vmax - vmin) / gap > 4000) return;
+  for (let v = Math.ceil(vmin / gap) * gap; v <= vmax; v += gap) {
+    const xs: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const v1 = V[i], v2 = V[j];
+      if ((v1 <= v && v2 > v) || (v2 <= v && v1 > v)) xs.push(U[i] + ((v - v1) / (v2 - v1)) * (U[j] - U[i]));
+    }
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      if (xs[k + 1] - xs[k] < 1e-9) continue;
+      out.push({ s: { t: 'line', x1: xs[k] * c - v * sn, y1: xs[k] * sn + v * c, x2: xs[k + 1] * c - v * sn, y2: xs[k + 1] * sn + v * c } });
+    }
+  }
+}
+
+/** Tạo vùng tô cho một đa giác kín. `gap` = khoảng cách nét gạch (đơn vị bản vẽ). */
+export function hatchShape(loop: number[], pat: HatchPat, gap: number): Shape | null {
+  if (loop.length < 6) return null;
+  if (pat === 'solid') {
+    const idx = earcut(loop);
+    if (!idx.length) return null;
+    const pts: number[] = [];
+    for (const i of idx) pts.push(loop[2 * i], loop[2 * i + 1]);
+    return { t: 'fill', pts };
+  }
+  const items: GItem[] = [];
+  if (pat === 'ansi31') hatchLines(loop, Math.PI / 4, gap, items);
+  else if (pat === 'ansi37') { hatchLines(loop, Math.PI / 4, gap, items); hatchLines(loop, -Math.PI / 4, gap, items); }
+  else if (pat === 'horiz') hatchLines(loop, 0, gap, items);
+  else hatchLines(loop, Math.PI / 2, gap, items);
+  return items.length ? { t: 'group', items, name: 'HATCH' } : null;
+}
+
 /* ------------------------------ tài liệu ------------------------------ */
 
 export class Sketch {
   ents: SEnt[] = [];
+  /** Đối tượng của bản vẽ gốc đang bị ẩn (đã xoá hoặc đã chuyển thành đối tượng sửa được). Bất biến: đổi = tạo Set mới. */
+  hidden: ReadonlySet<number> = new Set();
+  /** Số đối tượng của bản vẽ gốc (Model) đang mở. */
+  baseN = 0;
   /** Layer do người dùng tạo thêm (layer của bản vẽ gốc không nằm ở đây). */
   layers: { name: string; color: number }[] = [];
   curLayer = '0';
   /** Chiều cao chữ / kích thước (đơn vị bản vẽ); 0 = chưa đặt. */
   textH = 0;
+  /** Kiểu kích thước cho kích thước mới. */
+  dim: DimStyle = { ...DIM_DEFAULT };
+  /** Màu và kiểu nét cho đối tượng mới (không có = theo layer / nét liền). */
+  curColor: number | undefined = undefined;
+  curLt = '';
   /** Tăng mỗi lần đổi – để dựng lại dữ liệu bắt điểm và lưu tự động. */
   version = 0;
   onChange?: () => void;
   private nextId = 1;
-  private undoStack: SEnt[][] = [];
-  private redoStack: SEnt[][] = [];
+  private undoStack: { ents: SEnt[]; hidden: ReadonlySet<number> }[] = [];
+  private redoStack: { ents: SEnt[]; hidden: ReadonlySet<number> }[] = [];
+  private depth = 0;
+  private pushed = false;
+  private dirty = false;
 
-  private commit(next: SEnt[]) {
-    this.undoStack.push(this.ents);
-    if (this.undoStack.length > 200) this.undoStack.shift();
+  private commit(next: SEnt[], hidden: ReadonlySet<number> = this.hidden) {
+    if (!this.depth || !this.pushed) {
+      this.undoStack.push({ ents: this.ents, hidden: this.hidden });
+      if (this.undoStack.length > 200) this.undoStack.shift();
+      this.pushed = true;
+    }
     this.redoStack = [];
     this.ents = next;
-    this.touch();
+    this.hidden = hidden;
+    if (this.depth) this.dirty = true;
+    else this.touch();
+  }
+
+  /** Gộp nhiều thay đổi thành một bước hoàn tác. */
+  batch<T>(fn: () => T): T {
+    if (!this.depth) { this.pushed = false; this.dirty = false; }
+    this.depth++;
+    try {
+      return fn();
+    } finally {
+      this.depth--;
+      if (!this.depth) {
+        this.pushed = false;
+        if (this.dirty) { this.dirty = false; this.touch(); }
+      }
+    }
   }
 
   touch() {
@@ -549,18 +957,31 @@ export class Sketch {
   get canUndo() { return this.undoStack.length > 0; }
   get canRedo() { return this.redoStack.length > 0; }
 
+  /** Ẩn (xoá) đối tượng của bản vẽ gốc. */
+  hide(baseEnts: Iterable<number>) {
+    const next = new Set(this.hidden);
+    let n = 0;
+    for (const e of baseEnts) if (!next.has(e)) { next.add(e); n++; }
+    if (n) this.commit(this.ents, next);
+  }
+
   /** Thêm đối tượng, trả về id. */
   add(shapes: Shape[], layer = this.curLayer): number[] {
     if (!shapes.length) return [];
-    const made = shapes.map((shape) => ({ id: this.nextId++, layer, shape }));
+    const made = shapes.map((shape) => {
+      const e: SEnt = { id: this.nextId++, layer, shape };
+      if (this.curColor !== undefined) e.color = this.curColor;
+      if (this.curLt) e.lt = this.curLt;
+      return e;
+    });
     this.commit([...this.ents, ...made]);
     return made.map((e) => e.id);
   }
 
-  /** Thêm bản sao (giữ layer của đối tượng gốc). */
-  addEnts(list: { layer: string; shape: Shape }[]): number[] {
+  /** Thêm đối tượng kèm layer, màu, kiểu nét riêng. */
+  addEnts(list: Omit<SEnt, 'id'>[]): number[] {
     if (!list.length) return [];
-    const made = list.map((e) => ({ id: this.nextId++, layer: e.layer, shape: e.shape }));
+    const made = list.map((e) => ({ ...e, id: this.nextId++ }));
     this.commit([...this.ents, ...made]);
     return made.map((e) => e.id);
   }
@@ -573,7 +994,7 @@ export class Sketch {
   }
 
   /** Thay mỗi đối tượng được chọn bằng 0..n đối tượng mới (một bước hoàn tác). Trả về id mới. */
-  replace(ids: Iterable<number>, fn: (e: SEnt) => Shape[] | null): number[] {
+  replace(ids: Iterable<number>, fn: (e: SEnt) => (Shape | Omit<SEnt, 'id'>)[] | null): number[] {
     const set = new Set(ids);
     const next: SEnt[] = [];
     const made: number[] = [];
@@ -583,10 +1004,13 @@ export class Sketch {
       const r = fn(e);
       if (!r) { next.push(e); continue; }
       changed = true;
-      for (const shape of r) {
-        const id = this.nextId++;
+      for (const item of r) {
+        // thay 1 → 1: giữ số hiệu cũ (đối tượng vẫn đang được chọn sau khi sửa)
+        const id = r.length === 1 ? e.id : this.nextId++;
         made.push(id);
-        next.push({ id, layer: e.layer, shape });
+        // giữ layer, màu, kiểu nét của đối tượng cũ; phần tử đầy đủ (có `shape`) thì dùng thuộc tính riêng của nó
+        if ('shape' in item) next.push({ ...item, id });
+        else next.push({ ...e, id, shape: item });
       }
     }
     if (changed) this.commit(next);
@@ -599,6 +1023,19 @@ export class Sketch {
     this.commit(this.ents.map((e) => (set.has(e.id) ? { ...e, layer } : e)));
   }
 
+  /** Đổi thuộc tính (layer, màu, kiểu nét) của các đối tượng. */
+  setProps(ids: Iterable<number>, patch: Partial<Pick<SEnt, 'layer' | 'color' | 'lt'>>) {
+    const set = new Set(ids);
+    if (!set.size) return;
+    this.commit(this.ents.map((e) => {
+      if (!set.has(e.id)) return e;
+      const n: SEnt = { ...e, ...patch };
+      if ('color' in patch && patch.color === undefined) delete n.color;
+      if ('lt' in patch && !patch.lt) delete n.lt;
+      return n;
+    }));
+  }
+
   get(id: number): SEnt | undefined {
     return this.ents.find((e) => e.id === id);
   }
@@ -606,8 +1043,9 @@ export class Sketch {
   undo(): boolean {
     const prev = this.undoStack.pop();
     if (!prev) return false;
-    this.redoStack.push(this.ents);
-    this.ents = prev;
+    this.redoStack.push({ ents: this.ents, hidden: this.hidden });
+    this.ents = prev.ents;
+    this.hidden = prev.hidden;
     this.touch();
     return true;
   }
@@ -615,31 +1053,46 @@ export class Sketch {
   redo(): boolean {
     const next = this.redoStack.pop();
     if (!next) return false;
-    this.undoStack.push(this.ents);
-    this.ents = next;
+    this.undoStack.push({ ents: this.ents, hidden: this.hidden });
+    this.ents = next.ents;
+    this.hidden = next.hidden;
     this.touch();
     return true;
   }
 
   toJSON(): SketchData {
-    return { v: 1, ents: this.ents, layers: this.layers, curLayer: this.curLayer, textH: this.textH };
+    const d: SketchData = { v: 1, ents: this.ents, layers: this.layers, curLayer: this.curLayer, textH: this.textH };
+    if (this.dim.ar !== DIM_DEFAULT.ar || this.dim.pr !== DIM_DEFAULT.pr || this.dim.lf !== DIM_DEFAULT.lf) d.dim = { ...this.dim };
+    if (this.hidden.size) { d.hidden = [...this.hidden]; d.baseN = this.baseN; }
+    return d;
   }
 
-  load(d: SketchData | null | undefined) {
+  /** Nạp dữ liệu đã lưu. `baseN`: số đối tượng của bản vẽ gốc đang mở. Trả về false nếu danh sách ẩn không còn khớp. */
+  load(d: SketchData | null | undefined, baseN = 0): boolean {
     this.undoStack = [];
     this.redoStack = [];
     this.ents = [];
+    this.hidden = new Set();
+    this.baseN = baseN;
+    let ok = true;
     this.layers = [];
     this.textH = 0;
+    this.dim = { ...DIM_DEFAULT };
     this.nextId = 1;
     if (d && d.v === 1 && Array.isArray(d.ents)) {
       this.ents = d.ents.filter((e) => e && e.shape && typeof e.shape.t === 'string');
       this.layers = Array.isArray(d.layers) ? d.layers : [];
       if (d.curLayer) this.curLayer = d.curLayer;
       this.textH = d.textH && d.textH > 0 ? d.textH : 0;
+      if (d.dim && typeof d.dim.ar === 'number') this.dim = { ar: d.dim.ar | 0, pr: Number.isFinite(d.dim.pr) ? d.dim.pr : -1, lf: d.dim.lf > 0 ? d.dim.lf : 1 };
       this.nextId = this.ents.reduce((m, e) => Math.max(m, e.id), 0) + 1;
+      if (Array.isArray(d.hidden) && d.hidden.length) {
+        if (d.baseN === baseN) this.hidden = new Set(d.hidden.filter((i) => i >= 0 && i < baseN));
+        else ok = false;
+      }
     }
     this.touch();
+    return ok;
   }
 
   bounds(): Bounds | null {

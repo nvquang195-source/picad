@@ -708,7 +708,7 @@ code { font-size: 13px; background: var(--surface3); padding: 1px 5px; border-ra
 .app.cad .status { bottom: calc(var(--cad-bottom) + 10px); left: 10px; }
 .app.cad .coords { display: none; }
 .app.cad .sheet { margin: calc(var(--cad-top) + 8px) 8px calc(var(--cad-bottom) + 8px) 0; border-radius: 10px; }
-.app.cad .toast { bottom: calc(var(--cad-bottom) + 14px); }
+.app.cad .toast { top: auto; bottom: calc(var(--cad-bottom) + 14px); }
 
 .cad-top {
   position: absolute; left: 0; right: 0; top: 0; height: var(--cad-top); z-index: 6;
@@ -747,7 +747,7 @@ code { font-size: 13px; background: var(--surface3); padding: 1px 5px; border-ra
 .rb-big svg { width: 30px; height: 30px; stroke-width: 1.5; }
 .rb-big span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
 .rb-col { display: flex; flex-direction: column; gap: 1px; flex: none; }
-.rb-col.wide { width: 190px; gap: 4px; padding-top: 2px; }
+.rb-col.wide { width: 168px; gap: 4px; padding-top: 2px; }
 .rb-small { height: 22px; display: flex; align-items: center; gap: 5px; padding: 0 6px 0 4px; font-size: 12px; white-space: nowrap; text-align: left; }
 .rb-small svg { width: 16px; height: 16px; flex: none; }
 .rb-layer { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px; background: var(--cad-bg3); border: 1px solid var(--cad-line); border-radius: 3px; }
@@ -797,3 +797,65 @@ code { font-size: 13px; background: var(--surface3); padding: 1px 5px; border-ra
 }
 .cad-toggle.on { opacity: 1; background: color-mix(in srgb, var(--cad-hi) 40%, transparent); border-color: var(--cad-hi); }
 .cad-cmdline .cmd-input:focus { border: 0; box-shadow: none; }
+
+/* =========================================================================
+   PiCAD Pro 3 – bảng thuộc tính, kiểu kích thước, in PDF
+   ========================================================================= */
+.pp { display: flex; flex-direction: column; gap: 5px; font-size: 13.5px; }
+.pp.wide { gap: 9px; padding-bottom: 8px; }
+.pp-head { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 6px; border-bottom: 1px solid var(--line); }
+.pp-head b { font-size: 14.5px; }
+.pp-head small { color: var(--muted); font-size: 12px; }
+.pp-sec { margin-top: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.pp-row { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.pp-row > span { flex: 0 0 42%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-row input, .pp-row select {
+  flex: 1; min-width: 0; height: 30px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line2);
+  background: var(--surface2); color: var(--text); font: inherit; outline: none;
+}
+.pp-row input:focus, .pp-row select:focus { border-color: var(--blue); }
+.pp-row input.ro { background: transparent; border-color: transparent; color: var(--muted); }
+.pp-row select option { background: var(--surface); color: var(--text); }
+.pp-sw { flex: none; width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--line2); }
+.pp-note { font-size: 12px; line-height: 1.45; color: var(--muted); padding: 4px 0; }
+.pp-note.warn { color: #ffb648; }
+.pp.wide .pp-row { min-height: 38px; }
+.pp.wide .pp-row input, .pp.wide .pp-row select { height: 38px; font-size: 14.5px; }
+.pp.wide .btn { width: 100%; }
+
+.cad-props {
+  position: absolute; z-index: 5; right: 8px; top: calc(var(--cad-top) + 8px); width: 262px;
+  max-height: calc(100% - var(--cad-top) - var(--cad-bottom) - 16px); overflow: auto;
+  background: var(--cad-bg2); color: var(--cad-text); border: 1px solid var(--cad-line); border-radius: 6px;
+  box-shadow: var(--shadow-sm); padding: 0 10px 10px; scrollbar-width: thin;
+}
+.cad-props .cp-head { display: flex; align-items: center; justify-content: space-between; height: 32px; position: sticky; top: 0; background: var(--cad-bg2); z-index: 1; }
+.cad-props .pp { font-size: 12.5px; gap: 3px; }
+.cad-props .pp-row { min-height: 26px; }
+.cad-props .pp-row input, .cad-props .pp-row select { height: 24px; border-radius: 3px; background: var(--cad-bg3); border-color: var(--cad-line); color: var(--cad-text); font-size: 12.5px; padding: 0 6px; }
+.cad-props .pp-row > span, .cad-props .pp-head small, .cad-props .pp-sec, .cad-props .pp-note { color: rgba(230, 233, 239, 0.62); }
+.cad-props .pp-row input.ro { background: transparent; border-color: transparent; color: rgba(230, 233, 239, 0.75); }
+.cad-polar { height: 20px; margin-left: -4px; border: 1px solid var(--cad-line); border-radius: 3px; background: var(--cad-bg3); color: inherit; font-size: 11.5px; outline: none; }
+.cad-polar option { background: var(--surface); color: var(--text); }
+.rb-lt { width: 12px; text-align: center; font-size: 12px; opacity: 0.8; flex: none; }
+.app.cad .rb-col.wide { gap: 2px; }
+.app.cad .rb-col.wide .rb-layer { height: 21px; }
+.d-tabs button { padding-left: 10px; padding-right: 10px; }
+
+/* Ribbon co lại khi cửa sổ hẹp: lần lượt ẩn chữ của các cột nút nhỏ (còn biểu tượng + chú thích khi rê chuột) */
+@media (max-width: 1640px) { .rb-col.k1 .rb-small span { display: none; } .rb-col.k1 .rb-small { padding: 0 5px; } }
+@media (max-width: 1490px) { .rb-col.k2 .rb-small span { display: none; } .rb-col.k2 .rb-small { padding: 0 5px; } }
+@media (max-width: 1290px) { .rb-col.k3 .rb-small span { display: none; } .rb-col.k3 .rb-small { padding: 0 5px; } .rb-col.wide { width: 140px; } }
+
+/* Điện thoại dọc: lưới lệnh luôn 2 hàng, vuốt ngang để xem thêm (cột thứ 6 lộ một phần để gợi ý) – chừa chỗ cho bản vẽ */
+@media (max-width: 899px) and (min-height: 501px) {
+  .cmd-grid {
+    grid-template-columns: none; grid-template-rows: repeat(2, auto); grid-auto-flow: column;
+    grid-auto-columns: calc((100% - 20px) / 5.4); overflow-x: auto; overflow-y: hidden;
+    scroll-snap-type: x proximity; scrollbar-width: none; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch;
+  }
+  .cmd-grid::-webkit-scrollbar { display: none; }
+  .cmd-btn { scroll-snap-align: start; }
+}
+/* Thông báo không chặn thao tác: chạm / nhấp xuyên qua xuống bản vẽ (tự ẩn sau vài giây) */
+.toast { pointer-events: none; }

@@ -4,7 +4,8 @@
  */
 import { ACI } from '../model/aci';
 import { FG_COLOR, type LayerInfo, type Space } from '../model/types';
-import { dimGeom, dimText, type SEnt, type SketchData } from './model';
+import { BaseIndex } from './base';
+import { dimGeom, dimLabel, type SEnt, type Shape, type SketchData } from './model';
 
 const MARK = 'PiCAD-Pro sketch v1';
 const JSON_TAG = 'PICAD-JSON:';
@@ -47,9 +48,19 @@ export interface DxfOptions {
   /** Layer của bản vẽ đang mở (để lấy màu). */
   layers: LayerInfo[];
   insunits: number;
-  /** Xuất kèm bản vẽ gốc (dạng nét rời, đã phá khối). */
+  /** Xuất kèm bản vẽ gốc (đã phá khối; bỏ qua các đối tượng đã xoá / đã sửa). */
   base?: Space | null;
 }
+
+/** Kiểu nét của PiCAD → tên và mẫu LTYPE của DXF (độ dài tính theo đơn vị bản vẽ, nhân với cao chữ). */
+const DXF_LT: Record<string, { name: string; desc: string; pat: number[] }> = {
+  dashed: { name: 'DASHED', desc: 'Dashed __ __ __', pat: [0.5, -0.25] },
+  hidden: { name: 'HIDDEN', desc: 'Hidden _ _ _ _', pat: [0.25, -0.125] },
+  center: { name: 'CENTER', desc: 'Center ____ _ ____', pat: [1.25, -0.25, 0.25, -0.25] },
+  dot: { name: 'DOT', desc: 'Dot . . . .', pat: [0, -0.25] },
+};
+
+interface Sty { layer: string; color: number; lt: string }
 
 export function writeDxf(o: DxfOptions): string {
   const out: string[] = [];
@@ -58,29 +69,43 @@ export function writeDxf(o: DxfOptions): string {
   for (const l of o.layers) if (!colorByName.has(l.name)) colorByName.set(l.name, l.color);
   for (const l of o.data.layers) if (!colorByName.has(l.name)) colorByName.set(l.name, l.color);
 
+  const base = o.base ?? null;
+  const hidden = new Set<number>(base && o.data.baseN === base.ents.length ? o.data.hidden ?? [] : []);
+  const bi = base && base.ents.length ? new BaseIndex(base, o.layers) : null;
+
   // layer cần khai báo
   const used = new Set<string>(['0']);
   for (const e of o.data.ents) used.add(e.layer);
   for (const l of o.data.layers) used.add(l.name);
-  const base = o.base ?? null;
   if (base) {
-    for (const b of base.batches) if (b.lines.length) used.add(o.layers[b.layer]?.name ?? '0');
+    for (const b of base.batches) if (b.lines.length || b.tris.length) used.add(o.layers[b.layer]?.name ?? '0');
     for (const t of base.texts) used.add(o.layers[t.layer]?.name ?? '0');
   }
 
-  // nhúng dữ liệu để PiCAD mở lại còn sửa được
+  // nhúng dữ liệu để PiCAD mở lại còn sửa được (danh sách ẩn không cần nữa: file đã bỏ các đối tượng đó)
   out.push('999', MARK);
-  const json = JSON.stringify({ sketch: o.data, insunits: o.insunits })
+  const { hidden: _h, baseN: _n, ...clean } = o.data;
+  void _h; void _n;
+  const json = JSON.stringify({ sketch: clean, insunits: o.insunits })
     .replace(/[\u0080-￿]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
   for (let i = 0; i < json.length; i += 200) out.push('999', JSON_TAG + json.slice(i, i + 200));
 
+  // tỉ lệ mẫu nét đứt: theo cao chữ đang dùng (≈ 2,5 mm trên giấy)
+  const ltScale = (o.data.textH && o.data.textH > 0 ? o.data.textH : 2.5) * 2;
   g(0, 'SECTION'); g(2, 'HEADER');
   g(9, '$ACADVER'); g(1, 'AC1009');
+  g(9, '$LTSCALE'); g(40, ltScale);
   g(0, 'ENDSEC');
 
   g(0, 'SECTION'); g(2, 'TABLES');
-  g(0, 'TABLE'); g(2, 'LTYPE'); g(70, '1');
+  const lts = Object.values(DXF_LT);
+  g(0, 'TABLE'); g(2, 'LTYPE'); g(70, String(1 + lts.length));
   g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, '0'); g(3, 'Solid line'); g(72, '65'); g(73, '0'); g(40, '0.0');
+  for (const l of lts) {
+    g(0, 'LTYPE'); g(2, l.name); g(70, '0'); g(3, l.desc); g(72, '65'); g(73, String(l.pat.length));
+    g(40, l.pat.reduce((a, b) => a + Math.abs(b), 0));
+    for (const p of l.pat) g(49, p);
+  }
   g(0, 'ENDTAB');
   g(0, 'TABLE'); g(2, 'LAYER'); g(70, String(used.size));
   for (const name of used) {
@@ -94,103 +119,116 @@ export function writeDxf(o: DxfOptions): string {
   g(0, 'ENDSEC');
 
   g(0, 'SECTION'); g(2, 'ENTITIES');
-  const line = (layer: string, x1: number, y1: number, x2: number, y2: number, color = 0) => {
-    g(0, 'LINE'); g(8, layer); if (color) g(62, String(color));
+  const head = (type: string, st: Sty) => {
+    g(0, type); g(8, st.layer);
+    if (st.lt && DXF_LT[st.lt]) g(6, DXF_LT[st.lt].name);
+    if (st.color) g(62, String(st.color));
+  };
+  const line = (st: Sty, x1: number, y1: number, x2: number, y2: number) => {
+    head('LINE', st);
     g(10, x1); g(20, y1); g(30, '0'); g(11, x2); g(21, y2); g(31, '0');
   };
-  const pline = (layer: string, pts: number[], closed: boolean, color = 0) => {
-    g(0, 'POLYLINE'); g(8, layer); if (color) g(62, String(color));
+  const pline = (st: Sty, pts: number[], closed: boolean) => {
+    head('POLYLINE', st);
     g(66, '1'); g(10, '0'); g(20, '0'); g(30, '0'); g(70, closed ? '1' : '0');
-    for (let i = 0; i < pts.length; i += 2) { g(0, 'VERTEX'); g(8, layer); g(10, pts[i]); g(20, pts[i + 1]); g(30, '0'); }
-    g(0, 'SEQEND'); g(8, layer);
+    for (let i = 0; i < pts.length; i += 2) { g(0, 'VERTEX'); g(8, st.layer); g(10, pts[i]); g(20, pts[i + 1]); g(30, '0'); }
+    g(0, 'SEQEND'); g(8, st.layer);
   };
   /** ha: 0 trái, 1 giữa, 2 phải; va: 0 chân chữ, 1 đáy, 2 giữa, 3 đỉnh. */
-  const text = (layer: string, x: number, y: number, h: number, rot: number, s: string, ha = 0, va = 0, wf = 1, color = 0) => {
-    if (!s.trim() || !(h > 0)) return;
-    g(0, 'TEXT'); g(8, layer); if (color) g(62, String(color));
-    g(10, x); g(20, y); g(30, '0'); g(40, h); g(1, dxfText(s));
+  const text = (st: Sty, x: number, y: number, h: number, rot: number, str: string, ha = 0, va = 0, wf = 1) => {
+    if (!str.trim() || !(h > 0)) return;
+    head('TEXT', { ...st, lt: '' });
+    g(10, x); g(20, y); g(30, '0'); g(40, h); g(1, dxfText(str));
     if (rot) g(50, deg(rot));
     if (Math.abs(wf - 1) > 1e-6) g(41, wf);
     g(7, 'STANDARD');
     if (ha || va) { g(72, String(ha)); g(11, x); g(21, y); g(31, '0'); if (va) g(73, String(va)); }
   };
-
-  if (base) {
-    for (const b of base.batches) {
-      const L = b.lines;
-      if (!L.length) continue;
-      const li = o.layers[b.layer];
-      const layer = dxfText(li?.name ?? '0');
-      const color = li && li.color === b.color ? 0 : nearestAci(b.color);
-      // gộp các đoạn nối tiếp nhau thành polyline cho file gọn
-      let chain: number[] = [];
-      const flush = () => {
-        if (chain.length === 4) line(layer, chain[0], chain[1], chain[2], chain[3], color);
-        else if (chain.length > 4) pline(layer, chain, false, color);
-        chain = [];
-      };
-      for (let i = 0; i + 3 < L.length; i += 4) {
-        const n = chain.length;
-        if (n && L[i] === L[i - 2] && L[i + 1] === L[i - 1]) chain.push(L[i + 2] + base.ox, L[i + 3] + base.oy);
-        else {
-          flush();
-          chain.push(L[i] + base.ox, L[i + 1] + base.oy, L[i + 2] + base.ox, L[i + 3] + base.oy);
-        }
+  const solid = (st: Sty, p: ArrayLike<number>, i: number) => {
+    head('SOLID', { ...st, lt: '' });
+    g(10, p[i]); g(20, p[i + 1]); g(30, '0'); g(11, p[i + 2]); g(21, p[i + 3]); g(31, '0');
+    g(12, p[i + 4]); g(22, p[i + 5]); g(32, '0'); g(13, p[i + 4]); g(23, p[i + 5]); g(33, '0');
+  };
+  /** Chữ nhiều dòng / có căn lề: mỗi dòng một TEXT. */
+  const textEx = (st: Sty, s: Extract<Shape, { t: 'text' }>) => {
+    const ex = s.ex;
+    if (!ex) { text(st, s.x, s.y, s.h, s.rot, s.s); return; }
+    const n = ex.lines.length;
+    const lh = ex.lineH || s.h * 1.5;
+    // dòng đầu tiên lệch lên bao nhiêu so với điểm neo
+    const up = ex.va === 2 ? ((n - 1) / 2) * lh : ex.va <= 1 ? (n - 1) * lh : 0;
+    const nx = -Math.sin(s.rot), ny = Math.cos(s.rot);
+    ex.lines.forEach((runs, i) => {
+      const str = runs.map((r) => r.t).join('');
+      const h = runs.reduce((m, r) => Math.max(m, r.h), 0) || s.h;
+      const off = up - i * lh;
+      text(st, s.x + nx * off, s.y + ny * off, h, s.rot, str, ex.ha, ex.va, ex.wf || 1);
+    });
+  };
+  const shape = (s: Shape, st: Sty) => {
+    switch (s.t) {
+      case 'line': line(st, s.x1, s.y1, s.x2, s.y2); break;
+      case 'pline': if (s.pts.length >= 4) pline(st, s.pts, s.closed); break;
+      case 'circle':
+        head('CIRCLE', st); g(10, s.cx); g(20, s.cy); g(30, '0'); g(40, s.r);
+        break;
+      case 'arc':
+        head('ARC', st); g(10, s.cx); g(20, s.cy); g(30, '0'); g(40, s.r); g(50, deg(s.a0)); g(51, deg(s.a1));
+        break;
+      case 'text': textEx(st, s); break;
+      case 'fill':
+        for (let i = 0; i + 5 < s.pts.length; i += 6) solid(st, s.pts, i);
+        break;
+      case 'group':
+        for (const it of s.items) shape(it.s, it.c === undefined ? st : { ...st, color: aciFor(it.c, st.layer) });
+        break;
+      case 'dim': {
+        // kích thước xuất dạng nét + chữ (mở ở đâu cũng giống nhau)
+        const d = dimGeom(s);
+        const plain = { ...st, lt: '' };
+        for (let i = 0; i < d.segs.length; i += 4) line(plain, d.segs[i], d.segs[i + 1], d.segs[i + 2], d.segs[i + 3]);
+        for (let i = 0; i + 5 < d.fills.length; i += 6) solid(plain, d.fills, i);
+        text(plain, d.tx, d.ty, s.h, d.rot, dimLabel(s), 1, 0);
+        break;
       }
-      flush();
     }
-    for (const t of base.texts) {
-      const li = o.layers[t.layer];
-      const layer = dxfText(li?.name ?? '0');
-      const color = li && li.color === t.color ? 0 : nearestAci(t.color);
-      const n = t.lines.length;
-      const lh = t.lineH || t.h * 1.5;
-      // dòng đầu tiên lệch lên bao nhiêu so với điểm neo
-      const up = t.va === 2 ? ((n - 1) / 2) * lh : t.va <= 1 ? (n - 1) * lh : 0;
-      const nx = -Math.sin(t.rot), ny = Math.cos(t.rot);
-      t.lines.forEach((runs, i) => {
-        const s = runs.map((r) => r.t).join('');
-        const h = runs.reduce((m, r) => Math.max(m, r.h), 0) || t.h;
-        const off = up - i * lh;
-        text(layer, t.x + nx * off, t.y + ny * off, h, t.rot, s, t.ha, t.va, t.wf || 1, color);
-      });
+  };
+  /** Mã màu ACI cho đối tượng: 0 = theo layer. */
+  const aciFor = (c: number | undefined, layerName: string): number => {
+    if (c === undefined) return 0;
+    return colorByName.get(layerName) === c ? 0 : nearestAci(c);
+  };
+  const ent = (e: Omit<SEnt, 'id'>) => {
+    shape(e.shape, { layer: dxfText(e.layer), color: aciFor(e.color, e.layer), lt: e.lt ?? '' });
+  };
+
+  if (base && bi) {
+    // từng đối tượng của bản vẽ gốc (khối đã phá thành nét rời), bỏ các đối tượng đã xoá hoặc đã sửa
+    const n = base.ents.length;
+    for (let i = 0; i < n; i++) {
+      if (bi.key(i) !== i) continue;
+      if (bi.unit(i).some((u) => hidden.has(u))) continue;
+      if (!bi.hasGeom(i) && bi.unit(i).every((u) => !bi.hasGeom(u))) continue;
+      ent(bi.proto(i));
+    }
+    // nét không thuộc đối tượng nào (hiếm)
+    for (const b of base.batches) {
+      const L = b.lines, E = b.lineEnt;
+      const li = o.layers[b.layer];
+      const st: Sty = { layer: dxfText(li?.name ?? '0'), color: li && li.color === b.color ? 0 : nearestAci(b.color), lt: '' };
+      for (let i = 0; i + 3 < L.length; i += 4) {
+        if (E && E[i >> 2] >= 0) continue;
+        line(st, L[i] + base.ox, L[i + 1] + base.oy, L[i + 2] + base.ox, L[i + 3] + base.oy);
+      }
     }
   }
 
   out.push('999', BEGIN);
-  for (const e of o.data.ents) writeEnt(e, dxfText(e.layer), line, pline, text, g);
+  for (const e of o.data.ents) ent(e);
   out.push('999', END);
   g(0, 'ENDSEC');
   g(0, 'EOF');
   return out.join('\r\n') + '\r\n';
-}
-
-function writeEnt(
-  e: SEnt, layer: string,
-  line: (layer: string, x1: number, y1: number, x2: number, y2: number) => void,
-  pline: (layer: string, pts: number[], closed: boolean) => void,
-  text: (layer: string, x: number, y: number, h: number, rot: number, s: string, ha?: number, va?: number) => void,
-  g: (code: number, v: string | number) => void,
-) {
-  const s = e.shape;
-  switch (s.t) {
-    case 'line': line(layer, s.x1, s.y1, s.x2, s.y2); break;
-    case 'pline': if (s.pts.length >= 4) pline(layer, s.pts, s.closed); break;
-    case 'circle':
-      g(0, 'CIRCLE'); g(8, layer); g(10, s.cx); g(20, s.cy); g(30, '0'); g(40, s.r);
-      break;
-    case 'arc':
-      g(0, 'ARC'); g(8, layer); g(10, s.cx); g(20, s.cy); g(30, '0'); g(40, s.r); g(50, deg(s.a0)); g(51, deg(s.a1));
-      break;
-    case 'text': text(layer, s.x, s.y, s.h, s.rot, s.s); break;
-    case 'dim': {
-      // kích thước xuất dạng nét + chữ (mở ở đâu cũng giống nhau)
-      const d = dimGeom(s);
-      for (let i = 0; i < d.segs.length; i += 4) line(layer, d.segs[i], d.segs[i + 1], d.segs[i + 2], d.segs[i + 3]);
-      text(layer, d.tx, d.ty, s.h, d.rot, dimText(d.len), 1, 0);
-      break;
-    }
-  }
 }
 
 /** DXF trống cho "Bản vẽ mới". */

@@ -69,6 +69,13 @@ export class GLRenderer {
     return b;
   }
 
+  /** Ghi đè dữ liệu của một bộ đệm đã có. */
+  update(b: WebGLBuffer, data: Float32Array) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  }
+
   free(b: GLBatch[]) {
     for (const x of b) {
       if (x.lineBuf) this.gl.deleteBuffer(x.lineBuf);

@@ -180,3 +180,51 @@ export const IconZoomIn = () => (
 export const IconZoomOut = () => (
   <S><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2M8.5 11h5" /></S>
 );
+export const IconStretch = () => (
+  <S><rect x="3" y="8" width="9" height="8" rx="1" stroke-dasharray="2.5 2" /><path d="M12 8h5v8h-5" /><path d="M17 12h4M19 10l2 2-2 2" /></S>
+);
+export const IconArray = () => (
+  <S><rect x="3" y="3" width="5" height="5" /><rect x="10" y="3" width="5" height="5" /><rect x="17" y="3" width="4" height="5" /><rect x="3" y="10" width="5" height="5" /><rect x="10" y="10" width="5" height="5" /><rect x="17" y="10" width="4" height="5" /><rect x="3" y="17" width="5" height="4" /><rect x="10" y="17" width="5" height="4" /></S>
+);
+export const IconHatch = () => (
+  <S><rect x="3.5" y="3.5" width="17" height="17" rx="1" /><path d="M3.5 12 12 3.5M3.5 20.5l17-17M12 20.5l8.500-8.500M3.500 16.2l12.700-12.700M7.800 20.500 20.500 7.800" /></S>
+);
+export const IconMatch = () => (
+  <S><path d="M4 4h9v5H4z" /><path d="M13 6.500h4V12h-6v3" /><rect x="9.500" y="15" width="3" height="6" rx="1" /></S>
+);
+export const IconDimRad = () => (
+  <S><circle cx="10" cy="13" r="7" /><path d="M10 13 15 8M15 8l5-5" /><path d="m15 8-.3 3M15 8l-3 .3" /></S>
+);
+export const IconDimDia = () => (
+  <S><circle cx="12" cy="12" r="7.500" /><path d="M5 19 19 5" /><path d="m6.700 17.300.3-3M6.700 17.300l3-.3M17.300 6.700l-3 .3M17.300 6.700l-.3 3" /></S>
+);
+export const IconDimAng = () => (
+  <S><path d="M4 19h16M4 19 15 5" /><path d="M13 19a9 9 0 0 0-3.300-7" /></S>
+);
+export const IconDimCont = () => (
+  <S><path d="M3 9v10M10 9v10M21 9v10" /><path d="M3 12h7M10 12h11" /><path d="m5 10.500-2 1.500 2 1.500M8 10.500l2 1.500-2 1.500M19 10.500l2 1.500-2 1.500" /></S>
+);
+export const IconLeader = () => (
+  <S><path d="M4 19 12 8h8" /><path d="m4 19 1-4.200M4 19l4-1.600" /></S>
+);
+export const IconPaste = () => (
+  <S><rect x="5" y="4.500" width="14" height="16" rx="2" /><rect x="9" y="2.500" width="6" height="4" rx="1" /><path d="M9 11h6M9 15h6" /></S>
+);
+export const IconCut = () => (
+  <S><circle cx="6" cy="18" r="2.500" /><circle cx="18" cy="18" r="2.500" /><path d="M7.800 16.200 18 4M16.200 16.200 6 4" /></S>
+);
+export const IconProps = () => (
+  <S><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h5" /></S>
+);
+export const IconPrint = () => (
+  <S><path d="M7 8V3.500h10V8" /><rect x="3.500" y="8" width="17" height="8.500" rx="1.500" /><rect x="7" y="13.500" width="10" height="7" /></S>
+);
+export const IconTextEdit = () => (
+  <S><path d="M4 6V4h10v2M9 4v12M7 16h4" /><path d="m14 20 1-3.500 5-5 2.500 2.500-5 5z" /></S>
+);
+export const IconDimStyle = () => (
+  <S><path d="M3 7v10M21 7v10M3 12h18" /><path d="m5.500 10-2.500 2 2.500 2M18.500 10l2.500 2-2.500 2" /><path d="M9 19h6" /></S>
+);
+export const IconPolar = () => (
+  <S><path d="M4 20h16M4 20 18 6" /><path d="M12 20a8 8 0 0 0-2.300-5.700" /></S>
+);

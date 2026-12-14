@@ -39,6 +39,8 @@ interface Ctx {
   /** Ép mọi đối tượng con dùng chung một số hiệu (ví dụ các nét của DIMENSION). */
   ent: number;
   block?: string;
+  /** Số hiệu lần chèn block ngoài cùng (để chọn cả block như một khối). */
+  group?: number;
   depth: number;
 }
 
@@ -47,7 +49,9 @@ interface Style { enc: VnEnc; wf: number; h: number }
 const MAX_DEPTH = 24;
 
 class SpaceBuilder {
-  batchMap = new Map<number, { layer: number; color: number; l: number[]; t: number[] }>();
+  batchMap = new Map<number, { layer: number; color: number; l: number[]; t: number[]; le: number[]; te: number[] }>();
+  /** Đối tượng đang được vẽ (để biết mỗi nét, mỗi tam giác thuộc đối tượng nào). */
+  curEnt = -1;
   segs: number[] = []; segEnt: number[] = []; segKind: number[] = [];
   arcs: number[] = []; arcEnt: number[] = [];
   pts: number[] = []; ptKind: number[] = []; ptEnt: number[] = [];
@@ -62,7 +66,7 @@ class SpaceBuilder {
     const key = layer * 0x2000000 + color;
     let b = this.batchMap.get(key);
     if (!b) {
-      b = { layer, color, l: [], t: [] };
+      b = { layer, color, l: [], t: [], le: [], te: [] };
       this.batchMap.set(key, b);
     }
     return b;
@@ -104,6 +108,7 @@ class SpaceBuilder {
     if (!isFinite(x1 + y1 + x2 + y2)) return;
     const b = this.batch(layer, color);
     b.l.push(x1, y1, x2, y2);
+    b.le.push(this.curEnt);
     this.ext(x1, y1);
     this.ext(x2, y2);
   }
@@ -119,6 +124,7 @@ class SpaceBuilder {
       b.t.push(p[i], p[i + 1]);
       this.ext(p[i], p[i + 1]);
     }
+    for (let i = 0; i + 5 < p.length; i += 6) b.te.push(this.curEnt);
   }
 
   seg(x1: number, y1: number, x2: number, y2: number, ent: number, kind: number) {
@@ -159,7 +165,7 @@ class SpaceBuilder {
         tris[i] = v.t[i] - ox;
         tris[i + 1] = v.t[i + 1] - oy;
       }
-      batches.push({ layer: v.layer, color: v.color, lines, tris });
+      batches.push({ layer: v.layer, color: v.color, lines, tris, lineEnt: Int32Array.from(v.le), triEnt: Int32Array.from(v.te) });
     }
     return {
       name: this.name,
@@ -204,6 +210,7 @@ export class DrawingBuilder {
   tol = 0.01;
   arrow = 2.5;
   leafCount = 0;
+  groupSeq = 0;
   sb!: SpaceBuilder;
   vnEnc: 'auto' | VnEnc;
   hatchLimit: number;
@@ -337,13 +344,14 @@ export class DrawingBuilder {
 
   /** Số hiệu đối tượng cho một lá (hoặc số hiệu bị ép của DIMENSION). */
   newEnt(ctx: Ctx, t: string, layer: number, p?: EntInfo['p'], poly?: number[]): number {
-    if (ctx.ent >= 0) return ctx.ent;
+    if (ctx.ent >= 0) { this.sb.curEnt = ctx.ent; return ctx.ent; }
     this.leafCount++;
     const info: EntInfo = { t, layer };
     if (ctx.block) info.b = ctx.block;
+    if (ctx.group !== undefined) info.g = ctx.group;
     if (p) info.p = p;
     if (poly) info.poly = poly;
-    return this.sb.addEnt(info);
+    return (this.sb.curEnt = this.sb.addEnt(info));
   }
 
   /* ---------------------------- Đối tượng ---------------------------- */
@@ -776,6 +784,7 @@ export class DrawingBuilder {
 
   insert(e: Any, ctx: Ctx) {
     if (ctx.depth > MAX_DEPTH) return;
+    const group = ctx.group ?? this.groupSeq++;
     const block = this.blocks.get(String(e.name ?? '').toLowerCase());
     const layer = this.layerOf(e, ctx);
     const color = this.colorOf(e, layer, ctx);
@@ -796,7 +805,7 @@ export class DrawingBuilder {
             if (r || c) m = mul(m, translate(c * cs, r * rs));
             m = mul(m, scale(xs, ys));
             m = mul(m, translate(-base[0], -base[1]));
-            const sub: Ctx = { m, layer, color, ent: ctx.ent, block: blockName, depth: ctx.depth + 1 };
+            const sub: Ctx = { m, layer, color, ent: ctx.ent, block: blockName, group, depth: ctx.depth + 1 };
             for (const child of block.entities ?? []) {
               try {
                 this.entity(child, sub);
@@ -812,7 +821,7 @@ export class DrawingBuilder {
     for (const a of e.attribs ?? []) {
       if (!a || a.isVisible === false || (num(a.flags) & 1)) continue;
       const tb = a.text ?? a;
-      const sub: Ctx = { ...ctx, layer: ctx.layer, block: ctx.block ?? String(e.name) };
+      const sub: Ctx = { ...ctx, layer: ctx.layer, block: ctx.block ?? String(e.name), group };
       this.text(a, tb, sub, 'ATTRIB');
     }
     const [x, y] = apply(ocs, ins[0], ins[1]);
@@ -1122,9 +1131,9 @@ export class DrawingBuilder {
     const p2 = apply(m, ...pt2(e.corner2));
     const p3 = apply(m, ...pt2(e.corner3));
     const p4 = e.corner4 ? apply(m, ...pt2(e.corner4)) : p3;
-    this.sb.drawTri([...p1, ...p2, ...p3, ...p2, ...p4, ...p3], layer, color);
     const ent = this.newEnt(ctx, 'SOLID', layer, { area: Math.abs(polygonArea([...p1, ...p2, ...p4, ...p3])) },
       [...p1, ...p2, ...p4, ...p3]);
+    this.sb.drawTri([...p1, ...p2, ...p3, ...p2, ...p4, ...p3], layer, color);
     this.sb.seg(...p1, ...p2, ent, 0);
     this.sb.seg(...p2, ...p4, ent, 0);
     this.sb.seg(...p4, ...p3, ent, 0);
@@ -1241,6 +1250,7 @@ export class DrawingBuilder {
     const layer = this.layerOf(e, ctx);
     const color = this.colorOf(e, layer, ctx);
     const x0 = cx - w / 2, x1 = cx + w / 2, y0 = cy - h / 2, y1 = cy + h / 2;
+    this.sb.curEnt = -1;
     this.sb.drawPolyline([x0, y0, x1, y0, x1, y1, x0, y1, x0, y0], layer, color);
   }
 }

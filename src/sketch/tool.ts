@@ -9,18 +9,23 @@ import type { Bounds } from '../model/types';
 import { cssColor } from '../model/aci';
 import { FG_COLOR } from '../model/types';
 import type { Mat } from '../geometry/math';
+import { pointInPolygon, polygonArea } from '../geometry/math';
 import {
-  Sketch, arc3, boundsOf, buildPrims, distTo, explodeShape, extendLine, geomOf, hitRect, mirrorMat, offsetShape,
-  rotateMat, scaleMat, transformShape, trimShape, type Geom, type SEnt, type Shape,
+  DIM_DEFAULT, HATCH_NAME, Sketch, arc3, boundsOf, buildPrims, distTo, explodeShape, extendLine, geomOf, gripsOf, hatchShape,
+  hitRect, loopOf, mirrorMat, moveGrip, offsetShape, rotateMat, scaleMat, stretchShape, textString, transformShape, trimShape,
+  unionBounds, withText, type Geom, type HatchPat, type SEnt, type Shape,
 } from './model';
-import { drawSketch, fillShapeText, pathShape, type MapFn } from './render';
+import { angularDim, leaderShape, radialDim } from './dims';
+import type { BaseIndex, Proto } from './base';
+import { drawSketch, fillShapeText, pathFill, pathSelection, pathShape, type MapFn } from './render';
 import {
   HANDLE_OFFSET, HANDLE_R, SNAP_DEFAULT, SNAP_LABEL, drawCrosshair, drawSnapMarker, drawTip,
 } from '../tools/measure';
 
 export type Cmd =
   | 'line' | 'pline' | 'rect' | 'polygon' | 'circle' | 'arc' | 'text' | 'dimali' | 'dimlin'
-  | 'erase' | 'move' | 'copy' | 'rotate' | 'mirror' | 'scale' | 'offset' | 'trim' | 'extend' | 'fillet' | 'explode';
+  | 'erase' | 'move' | 'copy' | 'rotate' | 'mirror' | 'scale' | 'offset' | 'trim' | 'extend' | 'fillet' | 'explode' | 'ed'
+  | 'stretch' | 'array' | 'hatch' | 'matchprop' | 'dimrad' | 'dimdia' | 'dimang' | 'dimcont' | 'leader' | 'paste' | 'grip' | 'window';
 
 export interface CmdInfo {
   /** Tên lệnh AutoCAD. */
@@ -52,6 +57,19 @@ export const CMDS: Record<Cmd, CmdInfo> = {
   trim: { name: 'TRIM', label: 'Cắt', alias: ['tr', 'trim'], group: 'edit' },
   extend: { name: 'EXTEND', label: 'Kéo dài', alias: ['ex', 'extend'], group: 'edit' },
   fillet: { name: 'FILLET', label: 'Bo góc', alias: ['f', 'fillet'], group: 'edit' },
+  stretch: { name: 'STRETCH', label: 'Kéo giãn', alias: ['s', 'stretch'], group: 'edit' },
+  array: { name: 'ARRAY', label: 'Nhân bản theo mảng', short: 'Mảng', alias: ['ar', 'array'], group: 'edit' },
+  matchprop: { name: 'MATCHPROP', label: 'Sao chép thuộc tính', short: 'Chép t.tính', alias: ['ma', 'matchprop'], group: 'edit' },
+  hatch: { name: 'HATCH', label: 'Tô mặt cắt', short: 'Tô (hatch)', alias: ['h', 'bh', 'hatch'], group: 'draw' },
+  dimrad: { name: 'DIMRADIUS', label: 'Kích thước bán kính', short: 'KT bán kính', alias: ['dra', 'dimradius', 'dimrad'], group: 'draw' },
+  dimdia: { name: 'DIMDIAMETER', label: 'Kích thước đường kính', short: 'KT đ.kính', alias: ['ddi', 'dimdiameter', 'dimdia'], group: 'draw' },
+  dimang: { name: 'DIMANGULAR', label: 'Kích thước góc', short: 'KT góc', alias: ['dan', 'dimangular', 'dimang'], group: 'draw' },
+  dimcont: { name: 'DIMCONTINUE', label: 'Kích thước nối tiếp', short: 'KT nối tiếp', alias: ['dco', 'dimcontinue', 'dimcont'], group: 'draw' },
+  leader: { name: 'LEADER', label: 'Đường dẫn ghi chú', short: 'Ghi chú', alias: ['le', 'mld', 'leader', 'mleader', 'qleader'], group: 'draw' },
+  paste: { name: 'PASTECLIP', label: 'Dán', alias: ['pasteclip', 'paste'], group: 'draw' },
+  grip: { name: 'STRETCH', label: 'Kéo điểm nắm', alias: [], group: 'edit' },
+  window: { name: 'PLOT', label: 'Chọn khung in', alias: [], group: 'draw' },
+  ed: { name: 'TEXTEDIT', label: 'Sửa chữ', alias: ['ed', 'ddedit', 'textedit', 'tedit'], group: 'edit' },
   explode: { name: 'EXPLODE', label: 'Phá khối', alias: ['x', 'explode'], group: 'edit' },
   erase: { name: 'ERASE', label: 'Xoá', alias: ['e', 'erase', 'del', 'delete'], group: 'edit' },
 };
@@ -60,15 +78,59 @@ const ALIAS = new Map<string, Cmd>();
 for (const k of Object.keys(CMDS) as Cmd[]) for (const a of CMDS[k].alias) ALIAS.set(a, k);
 
 /** Lệnh cần chọn đối tượng trước. */
-const NEEDS_SEL = new Set<Cmd>(['erase', 'move', 'copy', 'rotate', 'mirror', 'scale', 'explode']);
+const NEEDS_SEL = new Set<Cmd>(['erase', 'move', 'copy', 'rotate', 'mirror', 'scale', 'explode', 'array']);
 /** Lệnh áp dụng Ortho khi chọn điểm tiếp theo. */
-const ORTHO_CMDS = new Set<Cmd>(['line', 'pline', 'move', 'copy', 'mirror', 'rotate']);
+const ORTHO_CMDS = new Set<Cmd>(['line', 'pline', 'move', 'copy', 'mirror', 'rotate', 'stretch', 'grip', 'leader']);
+/** Số đối tượng của bản vẽ gốc tối đa được chuyển thành đối tượng sửa được trong một lần. */
+const MAX_ADOPT = 20000;
+
+/** Một đối tượng được nhấp chọn: nét vẽ thêm (id ≥ 0) hoặc đối tượng của bản vẽ gốc (key ≥ 0). */
+interface Picked { id: number; key: number; e: Proto }
+
+const strip = (e: Proto): Proto => {
+  const o: Proto = { layer: e.layer, shape: e.shape };
+  if (e.color !== undefined) o.color = e.color;
+  if (e.lt) o.lt = e.lt;
+  return o;
+};
+
+/** Phá khối: trả về các đối tượng con (giữ màu), null nếu không phá được. */
+export function explodeEnt(e: Proto): Proto[] | null {
+  const s = e.shape;
+  if (s.t === 'group') {
+    return s.items.map((it) => {
+      const o: Proto = { layer: e.layer, shape: it.s };
+      const c = it.c !== undefined ? it.c : e.color;
+      if (c !== undefined) o.color = c;
+      if (e.lt) o.lt = e.lt;
+      return o;
+    });
+  }
+  const r = explodeShape(s);
+  return r ? r.map((shape) => ({ ...strip(e), shape })) : null;
+}
+
+const PICK_CMDS = new Set<Cmd>(['trim', 'extend', 'fillet', 'ed', 'hatch', 'matchprop', 'dimrad', 'dimdia', 'dimang']);
+const HATCH_ORDER: HatchPat[] = ['ansi31', 'ansi37', 'solid', 'horiz', 'vert'];
+
+/** Dữ liệu chép / dán giữa các bản vẽ. */
+export interface Clip { ents: Proto[]; layers: { name: string; color: number }[]; x: number; y: number }
+
+interface Grip { x: number; y: number; id: number; key: number; i: number }
+
+const rectOf = (x0: number, y0: number, x1: number, y1: number): Bounds => (
+  { minX: Math.min(x0, x1), minY: Math.min(y0, y1), maxX: Math.max(x0, x1), maxY: Math.max(y0, y1) }
+);
 
 type Stage = '' | 'sel' | 'pt' | 'txt' | 'val' | 'pick' | 'side';
 
 export interface DrawCallbacks {
   onChange(): void;
   onMessage(msg: string): void;
+  /** Điền sẵn nội dung vào ô nhập (ví dụ khi sửa chữ). */
+  onAskText?(init: string): void;
+  /** Vừa chép đối tượng vào bộ nhớ tạm (để lưu lại, dán sang bản vẽ khác). */
+  onClip?(c: Clip): void;
 }
 
 export interface CmdOption { key: string; label: string; on?: boolean }
@@ -134,6 +196,12 @@ export function niceNum(v: number): number {
   return (m < 1.5 ? 1 : m < 2.25 ? 2 : m < 3.5 ? 2.5 : m < 7.5 ? 5 : 10) * e;
 }
 
+/** Số để điền sẵn vào ô nhập (không có dấu ngăn nghìn). */
+const fmtPlain = (v: number) => String(+v.toPrecision(10));
+
+/** Khoảng cách gợi ý cho ARRAY: kích thước đối tượng + một nửa. */
+const niceStep = (size: number) => (size > 0 ? +(size * 1.5).toPrecision(3) : 1);
+
 const fmt = (v: number) => {
   const a = Math.abs(v);
   const s = a >= 1000 ? v.toFixed(1) : a >= 10 ? v.toFixed(2) : v.toFixed(3);
@@ -185,8 +253,24 @@ export class SketchView implements SketchLayer {
     this.v.layerVisible.push(true);
   }
 
-  draw(ctx: CanvasRenderingContext2D, map: MapFn, scale: number) {
-    drawSketch(ctx, this.sketch.ents, map, scale, { colorOf: this.colorOf, selected: this.selected, hot: this.hot });
+  css = (color: number): string => cssColor(color, this.dark);
+
+  layerColor = (name: string): number => {
+    const i = this.layerIndex(name);
+    return i >= 0 ? this.v.drawing!.layers[i].color : FG_COLOR;
+  };
+
+  /** Màu hiển thị (số) của đối tượng. */
+  entColor(e: SEnt): number {
+    return e.color !== undefined ? e.color : this.layerColor(e.layer);
+  }
+
+  draw(ctx: CanvasRenderingContext2D, map: MapFn, scale: number, view?: Bounds) {
+    // trong layout (không có `view`): không vẽ đánh dấu chọn
+    drawSketch(ctx, this.sketch.ents, map, scale, {
+      colorOf: this.colorOf, css: this.css, layerColor: this.layerColor, dark: this.dark, view,
+      selected: view ? this.selected : undefined, hot: view ? this.hot : -1,
+    });
   }
 
   snapSources(): SnapSource[] {
@@ -210,6 +294,7 @@ export class SketchView implements SketchLayer {
 }
 
 type LineShape = Extract<Shape, { t: 'line' }>;
+type DimShape = Extract<Shape, { t: 'dim' }>;
 
 /** Đa giác đều nội tiếp đường tròn tâm (cx,cy) đi qua (px,py). */
 export function polygonShape(cx: number, cy: number, px: number, py: number, sides: number): Shape {
@@ -303,16 +388,129 @@ export class DrawTool implements Tool {
   /** Vị trí chuột trên màn hình (để vẽ con trỏ chữ thập). */
   mouse: [number, number] | null = null;
   /** Câu hỏi nhập giá trị (ví dụ chiều cao chữ). */
-  ask: { prompt: string; init: string; apply: (s: string) => string | null } | null = null;
+  ask: { prompt: string; init: string; apply: (s: string) => string | null; text?: boolean; opts?: CmdOption[] } | null = null;
+  /** Hàm nhận khung chữ nhật vừa chọn (lệnh chọn khung in). */
+  private onWindow: ((r: Bounds) => void) | null = null;
 
   private dragging = false;
   private box: { x0: number; y0: number; x1: number; y1: number; drag: boolean } | null = null;
   private target = -1;
   private pickPt: [number, number] = [0, 0];
+  /** Đối tượng đã chọn ở bước trước (OFFSET, FILLET): nét vẽ thêm hoặc đối tượng của bản vẽ gốc. */
+  private picked: Picked | null = null;
+  /** Các đối tượng của bản vẽ gốc đang chọn (số hiệu đại diện của khối). */
+  bsel = new Set<number>();
+  /** Polar tracking: bắt theo các góc bội của `polarStep` (độ) khi đặt điểm tiếp theo. */
+  polar = true;
+  polarStep = 90;
+  /** Tia dẫn hướng đang bắt (để vẽ nét đứt). */
+  private track: { x: number; y: number; a: number } | null = null;
+  /** Mẫu tô và khoảng cách nét gạch của HATCH. */
+  hatchPat: HatchPat = 'ansi31';
+  hatchGap = 0;
+  /** Thông số ARRAY gần nhất. */
+  arr = { polar: false, rows: 1, cols: 4, dy: 0, dx: 0, n: 6, ang: 360 };
+  /** Bộ nhớ tạm (COPYCLIP / PASTECLIP). */
+  clip: Clip | null = null;
+  /** Kích thước thẳng vừa tạo (để DIMCONTINUE nối tiếp). */
+  private lastDim: DimShape | null = null;
+  private angA: LineShape | null = null;
+  private angB: LineShape | null = null;
+  private grip: Grip | null = null;
+  private hotGrip: Grip | null = null;
+  /** Đối tượng của bản vẽ gốc đang rê chuột qua. */
+  hotBase = -1;
 
   constructor(private v: Viewer, public sk: Sketch, public view: SketchView, private cb: DrawCallbacks) {}
 
   get sel(): Set<number> { return this.view.selected; }
+
+  /** Tổng số đối tượng đang chọn (nét vẽ thêm + đối tượng của bản vẽ gốc). */
+  get selCount(): number { return this.sel.size + this.bsel.size; }
+
+  clearSel() {
+    this.sel.clear();
+    this.bsel.clear();
+  }
+
+  /** Bảng tra bản vẽ gốc (chỉ khi đang ở Model). */
+  private base(): BaseIndex | null {
+    return this.v.spaceIdx === 0 && this.v.space ? this.v.baseIndex() : null;
+  }
+
+  /** Đối tượng của bản vẽ gốc gần (x,y) nhất – trả về số hiệu đại diện của khối, -1 nếu không có. */
+  pickBase(x: number, y: number, r = this.snapRadiusWorld(this.fine ? 10 : 22), textFirst = false): number {
+    const b = this.base(), idx = this.v.snapIndex();
+    if (!b || !idx) return -1;
+    const e = b.pick(x, y, r, idx.tree, this.v.entVisible, textFirst);
+    return e >= 0 ? b.key(e) : -1;
+  }
+
+  /**
+   * Chọn đối tượng tại (x,y): ưu tiên nét vẽ thêm, sau đó tới bản vẽ gốc.
+   * `text` = đang tìm chữ / kích thước để sửa: lấy chữ trước, kể cả khi có nét khác ở gần.
+   */
+  private pickAny(x: number, y: number, text = false): Picked | null {
+    if (text) {
+      const tid = this.pickAt(x, y, undefined, true);
+      if (tid >= 0) return { id: tid, key: -1, e: this.sk.get(tid)! };
+      const b = this.base();
+      const k = this.pickBase(x, y, undefined, true);
+      if (b && k >= 0 && b.proto(k).shape.t === 'text') return { id: -1, key: k, e: b.proto(k) };
+    }
+    const id = this.pickAt(x, y);
+    if (id >= 0) { const e = this.sk.get(id)!; return { id, key: -1, e }; }
+    const key = this.pickBase(x, y);
+    if (key >= 0) return { id: -1, key, e: this.base()!.proto(key) };
+    return null;
+  }
+
+  /** Chuyển một đối tượng của bản vẽ gốc thành đối tượng sửa được (ẩn bản gốc). Trả về số hiệu mới. */
+  private adopt(key: number): number {
+    const b = this.base()!;
+    this.sk.hide(b.unit(key));
+    return this.sk.addEnts([b.proto(key)])[0];
+  }
+
+  /** Chuyển mọi đối tượng gốc đang chọn thành đối tượng sửa được. Gọi bên trong sk.batch(). */
+  private materialize(): boolean {
+    if (!this.bsel.size) return true;
+    if (this.bsel.size > MAX_ADOPT) {
+      this.cb.onMessage(`Đang chọn ${this.bsel.size} đối tượng của bản vẽ gốc – quá nhiều để sửa một lần. Hãy chọn dưới ${MAX_ADOPT} đối tượng.`);
+      return false;
+    }
+    const b = this.base();
+    if (!b) return false;
+    const hide: number[] = [], add: Proto[] = [];
+    for (const k of this.bsel) {
+      for (const e of b.unit(k)) hide.push(e);
+      add.push(b.proto(k));
+    }
+    this.sk.hide(hide);
+    for (const id of this.sk.addEnts(add)) this.sel.add(id);
+    this.bsel.clear();
+    return true;
+  }
+
+  /** Thay đối tượng đã chọn (nét vẽ thêm hoặc bản vẽ gốc) bằng các đối tượng mới – một bước hoàn tác. */
+  private swap(pk: Picked, shapes: (Shape | Proto)[]): number[] {
+    const full = shapes.map((x) => ('shape' in x ? x : { ...strip(pk.e), shape: x }));
+    return this.sk.batch(() => {
+      if (pk.id >= 0) this.sk.remove([pk.id]);
+      else this.sk.hide(this.base()!.unit(pk.key));
+      return this.sk.addEnts(full);
+    });
+  }
+
+  /** Đổi layer / màu / kiểu nét cho các đối tượng đang chọn. */
+  applyProps(patch: Partial<Pick<SEnt, 'layer' | 'color' | 'lt'>>) {
+    if (!this.selCount) return;
+    this.sk.batch(() => {
+      if (!this.materialize()) return;
+      this.sk.setProps([...this.sel], patch);
+    });
+    this.changed();
+  }
 
   private changed() {
     this.v.requestRender();
@@ -330,19 +528,38 @@ export class DrawTool implements Tool {
     this.pts = [];
     this.target = -1;
     this.cursor = null;
+    this.picked = null;
+    this.angA = this.angB = null;
+    this.grip = null;
+    this.track = null;
     this.syncSel();
-    if (!this.sk.ents.length && (CMDS[c].group === 'edit')) {
+    if (c === 'stretch') this.clearSel();
+    if (c === 'paste' && !this.clip) {
       this.cmd = null;
       this.stage = '';
-      this.cb.onMessage('Chưa có nét vẽ nào để sửa. Lệnh sửa chỉ áp dụng cho nét bạn vẽ thêm.');
+      this.cb.onMessage('Chưa chép gì. Chọn đối tượng rồi bấm Ctrl+C (lệnh COPYCLIP) trước.');
+      this.changed();
+      return;
+    }
+    if (c === 'dimcont' && !this.findLastDim()) {
+      this.cmd = null;
+      this.stage = '';
+      this.cb.onMessage('Chưa có kích thước thẳng nào để nối tiếp. Dùng DLI hoặc DAL trước.');
+      this.changed();
+      return;
+    }
+    if (!this.sk.ents.length && (CMDS[c].group === 'edit') && !this.v.space?.ents.length) {
+      this.cmd = null;
+      this.stage = '';
+      this.cb.onMessage('Bản vẽ chưa có đối tượng nào để sửa.');
       this.changed();
       return;
     }
     if (NEEDS_SEL.has(c)) {
-      if (this.sel.size) this.afterSelect();
+      if (this.selCount) this.afterSelect();
       else this.stage = 'sel';
     } else if (c === 'offset' || c === 'polygon') this.stage = 'val';
-    else if (c === 'trim' || c === 'extend' || c === 'fillet') this.stage = 'pick';
+    else if (PICK_CMDS.has(c)) this.stage = 'pick';
     else this.stage = 'pt';
     this.changed();
   }
@@ -353,10 +570,14 @@ export class DrawTool implements Tool {
     this.stage = '';
     this.pts = [];
     this.target = -1;
+    this.picked = null;
+    this.angA = this.angB = null;
+    this.grip = null;
+    this.track = null;
     this.box = null;
     this.ask = null;
     if (!this.fine) this.cursor = null;
-    if (clearSel) this.sel.clear();
+    if (clearSel) this.clearSel();
     this.changed();
   }
 
@@ -364,21 +585,26 @@ export class DrawTool implements Tool {
   private restart() {
     this.pts = [];
     this.target = -1;
-    this.stage = this.cmd === 'offset' || this.cmd === 'trim' || this.cmd === 'extend' || this.cmd === 'fillet' ? 'pick' : 'pt';
+    this.picked = null;
+    this.angA = this.angB = null;
+    this.track = null;
+    this.stage = this.cmd === 'offset' || (this.cmd && PICK_CMDS.has(this.cmd)) ? 'pick' : 'pt';
     if (!this.fine) this.cursor = null;
     this.changed();
   }
 
   private afterSelect() {
-    const ids = [...this.sel];
     if (this.cmd === 'erase') {
-      this.sk.remove(ids);
-      this.cb.onMessage(`Đã xoá ${ids.length} đối tượng.`);
+      const n = this.eraseNow();
+      this.cb.onMessage(`Đã xoá ${n} đối tượng.`);
       this.exit(true);
     } else if (this.cmd === 'explode') {
-      const made = this.sk.replace(ids, (e) => explodeShape(e.shape));
-      this.cb.onMessage(made.length ? `Đã phá thành ${made.length} đối tượng.` : 'Chỉ phá được polyline và kích thước.');
+      const made = this.sk.batch(() => (this.materialize() ? this.sk.replace([...this.sel], (e) => explodeEnt(e)) : []));
+      this.cb.onMessage(made.length ? `Đã phá thành ${made.length} đối tượng.` : 'Chỉ phá được polyline, kích thước và khối (block).');
       this.exit(true);
+    } else if (this.cmd === 'array') {
+      this.stage = 'val';
+      this.arrayAsk();
     } else {
       this.stage = 'pt';
       this.changed();
@@ -387,13 +613,46 @@ export class DrawTool implements Tool {
 
   /** Bỏ các đối tượng không còn tồn tại khỏi danh sách chọn. */
   syncSel() {
-    if (!this.sel.size) return;
-    const live = new Set(this.sk.ents.map((e) => e.id));
-    for (const id of [...this.sel]) if (!live.has(id)) this.sel.delete(id);
+    if (this.sel.size) {
+      const live = new Set(this.sk.ents.map((e) => e.id));
+      for (const id of [...this.sel]) if (!live.has(id)) this.sel.delete(id);
+    }
+    if (this.bsel.size) {
+      const ok = !!this.base();
+      for (const k of [...this.bsel]) if (!ok || this.sk.hidden.has(k)) this.bsel.delete(k);
+    }
+    if (this.hotBase >= 0 && this.sk.hidden.has(this.hotBase)) this.hotBase = -1;
   }
 
-  private selEnts(): SEnt[] {
-    return this.sk.ents.filter((e) => this.sel.has(e.id));
+  /** Xoá mọi đối tượng đang chọn (một bước hoàn tác). Trả về số đối tượng đã xoá. */
+  private eraseNow(): number {
+    const n = this.selCount;
+    const b = this.base();
+    this.sk.batch(() => {
+      this.sk.remove([...this.sel]);
+      if (b && this.bsel.size) {
+        const all: number[] = [];
+        for (const k of this.bsel) for (const e of b.unit(k)) all.push(e);
+        this.sk.hide(all);
+      }
+    });
+    this.clearSel();
+    return n;
+  }
+
+  /** Các đối tượng đang chọn (kể cả của bản vẽ gốc, tối đa `limit`). */
+  selEnts(limit = Infinity): Proto[] {
+    const out: Proto[] = [];
+    if (this.sel.size) for (const e of this.sk.ents) {
+      if (out.length >= limit) return out;
+      if (this.sel.has(e.id)) out.push(e);
+    }
+    const b = this.base();
+    if (b) for (const k of this.bsel) {
+      if (out.length >= limit) break;
+      out.push(b.proto(k));
+    }
+    return out;
   }
 
   /** Điểm tham chiếu cho toạ độ tương đối, ortho, bắt vuông góc. */
@@ -408,14 +667,14 @@ export class DrawTool implements Tool {
     const tap = this.fine ? 'Nhấp' : 'Chạm';
     const c = this.cmd;
     if (!c) {
-      return this.sel.size
-        ? `Đã chọn ${this.sel.size} đối tượng — chọn lệnh ở thẻ Sửa, hoặc ${tap.toLowerCase()} tiếp để chọn thêm.`
+      return this.selCount
+        ? `Đã chọn ${this.selCount} đối tượng — chọn lệnh ở thẻ Sửa, hoặc ${tap.toLowerCase()} tiếp để chọn thêm.`
         : this.fine ? 'Gõ lệnh (L, PL, REC, C, M, CO, TR…) hoặc chọn lệnh bên trên.'
           : this.boxMode ? 'Kéo ngón tay để vẽ khung chọn: trái → phải chọn nét nằm trọn trong khung, phải → trái chọn cả nét chạm khung.'
             : 'Chọn lệnh để vẽ. Chạm vào nét đã vẽ để chọn.';
     }
     const n = this.pts.length / 2;
-    if (this.stage === 'sel') return `Chọn đối tượng (${this.sel.size}) rồi bấm ${this.fine ? 'Enter' : '“Xong”'}.`;
+    if (this.stage === 'sel') return `Chọn đối tượng (${this.selCount}) rồi bấm ${this.fine ? 'Enter' : '“Xong”'}.`;
     switch (c) {
       case 'line': return n === 0 ? 'Điểm đầu' : 'Điểm tiếp theo — hoặc nhập độ dài';
       case 'pline': return n === 0 ? 'Điểm đầu' : 'Điểm tiếp theo — hoặc nhập độ dài';
@@ -423,6 +682,26 @@ export class DrawTool implements Tool {
       case 'polygon':
         if (this.stage === 'val') return `Nhập số cạnh <${this.sides}>`;
         return n === 0 ? `Tâm đa giác (${this.sides} cạnh)` : 'Nhập bán kính đường tròn ngoại tiếp — hoặc chọn điểm';
+      case 'ed': return `${tap} vào dòng chữ hoặc kích thước cần sửa`;
+      case 'stretch':
+        return ['Góc thứ nhất của khung chọn (các đỉnh nằm trong khung sẽ được kéo)', 'Góc đối diện của khung chọn', 'Điểm gốc', 'Điểm đến — hoặc nhập khoảng cách'][n] ?? '';
+      case 'array': return n === 0 ? 'Tâm của mảng tròn' : '';
+      case 'hatch':
+        if (this.stage === 'pt') return n < 3 ? `Điểm thứ ${n + 1} của đường bao` : 'Điểm tiếp theo — Enter để tô';
+        return `${tap} vào bên trong vùng kín (polyline kín, chữ nhật, đường tròn) — mẫu ${HATCH_NAME[this.hatchPat].split(' ')[0]}`;
+      case 'matchprop': return this.picked ? `${tap} vào đối tượng cần đổi thuộc tính` : `${tap} vào đối tượng mẫu (lấy layer, màu, kiểu nét)`;
+      case 'dimrad': case 'dimdia':
+        return this.stage === 'pick' ? `${tap} vào đường tròn hoặc cung` : 'Vị trí đặt chữ kích thước';
+      case 'dimang':
+        if (this.stage === 'pt') return 'Vị trí cung kích thước';
+        return this.angA ? `${tap} vào đường thẳng thứ hai` : `${tap} vào đường thẳng thứ nhất`;
+      case 'dimcont': return 'Điểm gốc tiếp theo';
+      case 'leader':
+        if (this.stage === 'txt') return 'Nhập nội dung ghi chú rồi bấm OK';
+        return n === 0 ? 'Điểm đầu mũi tên' : 'Điểm đặt chữ';
+      case 'paste': return 'Điểm đặt (góc dưới trái của các đối tượng đã chép)';
+      case 'grip': return 'Vị trí mới của điểm nắm — hoặc nhập khoảng cách';
+      case 'window': return n === 0 ? 'Góc thứ nhất của vùng cần in' : 'Góc đối diện của vùng cần in';
       case 'fillet':
         if (this.stage === 'val') return `Nhập bán kính bo góc <${fmt(this.filletR)}>`;
         return this.target < 0 ? `${tap} vào đường thẳng thứ nhất (bán kính ${fmt(this.filletR)})` : `${tap} vào đường thẳng thứ hai`;
@@ -446,7 +725,7 @@ export class DrawTool implements Tool {
 
   /** Các lựa chọn phụ của bước hiện tại. */
   get options(): CmdOption[] {
-    if (this.ask) return [];
+    if (this.ask) return this.ask.opts ?? [];
     const n = this.pts.length / 2;
     const o: CmdOption[] = [];
     if (this.stage === 'sel') o.push({ key: 'ALL', label: 'Chọn tất cả' });
@@ -458,16 +737,31 @@ export class DrawTool implements Tool {
     if (this.cmd === 'mirror' && this.stage === 'pt') o.push({ key: 'X', label: 'Xoá gốc', on: this.eraseSrc });
     if (this.cmd === 'offset' && this.stage !== 'val') o.push({ key: 'D', label: 'Đổi khoảng cách' });
     if (this.cmd === 'fillet' && this.stage !== 'val') o.push({ key: 'R', label: 'Bán kính' });
+    if (this.cmd === 'hatch') {
+      if (this.stage === 'pick') {
+        o.push({ key: 'P', label: 'Mẫu: ' + HATCH_NAME[this.hatchPat].split(' ')[0] });
+        if (this.hatchPat !== 'solid') o.push({ key: 'S', label: 'Cách nét ' + fmt(this.gap()) });
+        o.push({ key: 'V', label: 'Vẽ đường bao' });
+      } else if (n >= 3) o.push({ key: 'C', label: 'Tô' });
+    }
     return o;
   }
 
   option(key: string) {
+    if (this.ask) { if (this.ask.opts) this.submit(key); return; }
     const n = this.pts.length / 2;
     switch (key) {
-      case 'ALL':
+      case 'ALL': {
         for (const e of this.sk.ents) if (this.view.layerVisible(e.layer)) this.sel.add(e.id);
+        const b = this.base();
+        const n = this.v.space?.ents.length ?? 0;
+        if (b) for (let i = 0; i < n; i++) {
+          if (b.key(i) === i && this.v.entVisible(i) && b.hasGeom(i)) this.bsel.add(i);
+        }
         break;
+      }
       case 'C':
+        if (this.cmd === 'hatch' && n >= 3) { this.hatchLoop(this.pts.slice()); this.restart(); break; }
         if (this.cmd === 'line' && n >= 3) {
           this.sk.add([{ t: 'line', x1: this.pts[2 * n - 2], y1: this.pts[2 * n - 1], x2: this.pts[0], y2: this.pts[1] }]);
           this.restart();
@@ -490,6 +784,16 @@ export class DrawTool implements Tool {
       case 'X':
         this.eraseSrc = !this.eraseSrc;
         break;
+      case 'P':
+        this.hatchPat = HATCH_ORDER[(HATCH_ORDER.indexOf(this.hatchPat) + 1) % HATCH_ORDER.length];
+        break;
+      case 'S':
+        this.askNum('Khoảng cách giữa các nét gạch (đơn vị bản vẽ)', this.gap(), (v) => (v > 0 ? null : 'Hãy nhập một số lớn hơn 0.'), (v) => { this.hatchGap = v; });
+        break;
+      case 'V':
+        this.pts = [];
+        this.stage = 'pt';
+        break;
       case 'R':
         if (this.cmd === 'fillet') { this.stage = 'val'; this.target = -1; }
         break;
@@ -500,25 +804,27 @@ export class DrawTool implements Tool {
   /** Có bước "Xong / Enter" có ý nghĩa không (để hiện nút). */
   get canFinish(): boolean {
     if (!this.cmd) return false;
-    if (this.stage === 'sel') return this.sel.size > 0;
+    if (this.stage === 'sel') return this.selCount > 0;
     if (this.cmd === 'pline') return this.pts.length >= 4;
     if (this.cmd === 'line') return this.pts.length >= 2;
     if (this.cmd === 'copy') return this.pts.length >= 2;
     if (this.cmd === 'offset') return this.stage === 'val' ? this.offsetDist > 0 : true;
     if (this.cmd === 'polygon') return this.stage === 'val';
-    return this.cmd === 'trim' || this.cmd === 'extend' || this.cmd === 'fillet';
+    if (this.cmd === 'leader') return this.stage === 'txt';
+    return this.cmd === 'trim' || this.cmd === 'extend' || this.cmd === 'fillet' || this.cmd === 'hatch' || this.cmd === 'matchprop'
+      || this.cmd === 'dimcont' || this.cmd === 'ed';
   }
 
   /** Enter / chuột phải / nút "Xong". */
   enter() {
-    if (this.ask) { this.ask = null; this.changed(); return; }
+    if (this.ask) { this.dropAsk(); return; }
     const c = this.cmd;
     if (!c) {
       if (this.lastCmd) this.start(this.lastCmd);
       return;
     }
     if (this.stage === 'sel') {
-      if (this.sel.size) this.afterSelect();
+      if (this.selCount) this.afterSelect();
       else { this.cb.onMessage('Chưa chọn đối tượng nào.'); this.exit(); }
       return;
     }
@@ -531,6 +837,12 @@ export class DrawTool implements Tool {
     if (c === 'polygon' && this.stage === 'val') { this.stage = 'pt'; this.changed(); return; }
     if (c === 'fillet' && this.stage === 'val') { this.stage = 'pick'; this.changed(); return; }
     if (c === 'text' && this.stage === 'txt') { this.restart(); return; }
+    if (c === 'leader' && this.stage === 'txt') { this.finishLeader(''); return; }
+    if (c === 'hatch' && this.stage === 'pt') {
+      if (this.pts.length >= 6) this.hatchLoop(this.pts.slice());
+      this.restart();
+      return;
+    }
     if ((c === 'line' || c === 'pline' || c === 'rect' || c === 'polygon' || c === 'circle' || c === 'arc' || c === 'dimlin' || c === 'dimali') && this.pts.length) {
       this.restart();
       return;
@@ -540,14 +852,14 @@ export class DrawTool implements Tool {
 
   /** Esc. Trả về true nếu có gì để huỷ. */
   cancel(): boolean {
-    if (this.ask) { this.ask = null; this.changed(); return true; }
+    if (this.ask) { this.dropAsk(); return true; }
     if (this.box) { this.box = null; this.changed(); return true; }
     if (this.cmd) {
       if (CMDS[this.cmd].group === 'draw' && (this.pts.length || this.stage === 'txt')) this.restart();
       else this.exit();
       return true;
     }
-    if (this.sel.size) { this.sel.clear(); this.changed(); return true; }
+    if (this.selCount) { this.clearSel(); this.changed(); return true; }
     if (this.boxMode) { this.boxMode = false; this.changed(); return true; }
     return false;
   }
@@ -567,36 +879,57 @@ export class DrawTool implements Tool {
 
   eraseSelected() {
     this.syncSel();
-    if (!this.sel.size) { this.start('erase'); return; }
-    const n = this.sel.size;
-    this.sk.remove([...this.sel]);
-    this.sel.clear();
+    if (!this.selCount) { this.start('erase'); return; }
+    const n = this.eraseNow();
     this.cb.onMessage(`Đã xoá ${n} đối tượng.`);
     this.changed();
   }
 
   /** Hỏi một giá trị bằng ô nhập (ví dụ chiều cao chữ). */
-  askValue(prompt: string, init: string, apply: (s: string) => string | null) {
-    this.ask = { prompt, init, apply };
+  askValue(prompt: string, init: string, apply: (s: string) => string | null, extra?: { text?: boolean; opts?: CmdOption[] }) {
+    this.ask = { prompt, init, apply, ...extra };
+    this.cb.onAskText?.(init);
     this.changed();
+  }
+
+  /** Hỏi một số; `check` trả về lỗi (hoặc null), `then` nhận giá trị hợp lệ. */
+  askNum(prompt: string, init: number, check: (v: number) => string | null, then: (v: number) => void) {
+    this.askValue(prompt, fmtPlain(init), (s) => {
+      const v = parseNum(s);
+      if (v === null) return 'Hãy nhập một số.';
+      const err = check(v);
+      if (err) return err;
+      then(v);
+      return null;
+    });
+  }
+
+  /** Bỏ câu hỏi đang chờ (Esc / chuột phải). Lệnh chỉ chạy bằng câu hỏi thì thoát luôn. */
+  private dropAsk() {
+    this.ask = null;
+    if (this.cmd === 'array') this.exit();
+    else this.changed();
   }
 
   /* ------------------------------ nhập từ bàn phím ------------------------------ */
 
   /** Ô nhập đang chờ chữ tự do (không hiểu là lệnh). */
   get freeText(): boolean {
-    return !this.ask && this.cmd === 'text' && this.stage === 'txt';
+    return !this.ask && (this.cmd === 'text' || this.cmd === 'leader') && this.stage === 'txt';
   }
 
   /** Xử lý nội dung gõ vào ô lệnh. Trả về true nếu đã nhận. */
   submit(text: string): boolean {
     if (this.ask) {
-      const err = this.ask.apply(text.trim());
+      const a = this.ask;
+      const err = a.apply(text.trim() || a.init);
       if (err) { this.cb.onMessage(err); return false; }
-      this.ask = null;
+      // câu hỏi có thể đã mở tiếp câu hỏi kế (ARRAY) – khi đó giữ nguyên
+      if (this.ask === a) this.ask = null;
       this.changed();
       return true;
     }
+    if (this.freeText && this.cmd === 'leader') { this.finishLeader(text.trim()); return true; }
     if (this.freeText) {
       if (text.trim()) {
         this.sk.add([{ t: 'text', x: this.pts[0], y: this.pts[1], h: this.sk.textH, rot: 0, s: text.trim() }]);
@@ -612,7 +945,9 @@ export class DrawTool implements Tool {
       if (c) { this.start(c); return true; }
       if (low === 'u' || low === 'undo') { this.undo(); return true; }
       if (low === 'redo') { this.redo(); return true; }
-      this.cb.onMessage(`Không có lệnh “${s}”. Thử: L, PL, REC, POL, C, A, T, DLI, M, CO, RO, MI, SC, O, TR, EX, F, X, E.`);
+      if (low === 'copyclip') { this.copyClip(); return true; }
+      if (low === 'cutclip') { this.copyClip(true); return true; }
+      this.cb.onMessage(`Không có lệnh “${s}”. Thử: L, PL, REC, POL, C, A, T, H, DLI, DRA, DAN, LE, M, CO, RO, MI, SC, S, AR, O, TR, EX, F, X, E, MA, ED.`);
       return false;
     }
     const up = s.toUpperCase();
@@ -713,15 +1048,35 @@ export class DrawTool implements Tool {
     let r: SnapResult = { x, y, type: null, ent: -1 };
     if (this.snapOn) r = this.v.snap(x, y, { enabled: this.snaps, radius: this.snapRadiusWorld(this.fine ? 16 : 26), from: ref });
     // Ortho: chỉ điểm bắt "cứng" (mút, giao, tâm…) mới được lệch khỏi phương ngang/đứng
+    this.track = null;
     if (this.orthoActive(ref) && (!r.type || r.type === 'near' || r.type === 'perp')) {
       if (Math.abs(x - ref![0]) >= Math.abs(y - ref![1])) r = { x, y: ref![1], type: null, ent: -1 };
       else r = { x: ref![0], y, type: null, ent: -1 };
+    } else if (this.polar && !this.ortho && ref && this.dirStep() && !r.type) {
+      // polar tracking: con trỏ gần một tia có góc bội của polarStep thì bám vào tia đó
+      const dx = x - ref[0], dy = y - ref[1];
+      if (Math.hypot(dx, dy) * this.v.s > 24) {
+        const step = (this.polarStep * Math.PI) / 180;
+        const a = Math.round(Math.atan2(dy, dx) / step) * step;
+        const ux = Math.cos(a), uy = Math.sin(a);
+        const t = dx * ux + dy * uy;
+        if (t > 0 && Math.abs(dy * ux - dx * uy) * this.v.s < 9) {
+          r = { x: ref[0] + ux * t, y: ref[1] + uy * t, type: null, ent: -1 };
+          this.track = { x: ref[0], y: ref[1], a };
+        }
+      }
     }
     return r;
   }
 
+  /** Bước hiện tại có chọn hướng so với điểm trước không (để áp Ortho / Polar). */
+  private dirStep(): boolean {
+    if (!this.cmd || !ORTHO_CMDS.has(this.cmd)) return false;
+    return this.cmd !== 'stretch' || this.pts.length === 6;
+  }
+
   private orthoActive(ref: [number, number] | null): boolean {
-    return this.ortho && !!ref && !!this.cmd && ORTHO_CMDS.has(this.cmd);
+    return this.ortho && !!ref && this.dirStep();
   }
 
   /** Xác nhận điểm tại con trỏ (nút "Đặt điểm"). */
@@ -744,13 +1099,326 @@ export class DrawTool implements Tool {
       const horiz = ox === 0 && oy === 0 ? Math.abs(x2 - x1) >= Math.abs(y2 - y1) : oy >= ox;
       ang = horiz ? 0 : Math.PI / 2;
     }
-    return { t: 'dim', x1, y1, x2, y2, px, py, ang, h: this.sk.textH };
+    return { t: 'dim', x1, y1, x2, y2, px, py, ang, h: this.sk.textH, ...this.dimProps() };
+  }
+
+  /** Thuộc tính kiểu kích thước đang dùng (chỉ ghi phần khác mặc định). */
+  private dimProps(): { ar?: number; pr?: number; lf?: number } {
+    const st = this.sk.dim, o: { ar?: number; pr?: number; lf?: number } = {};
+    if (st.ar !== DIM_DEFAULT.ar) o.ar = st.ar;
+    if (st.pr !== DIM_DEFAULT.pr) o.pr = st.pr;
+    if (st.lf !== DIM_DEFAULT.lf) o.lf = st.lf;
+    return o;
+  }
+
+  private findLastDim(): DimShape | null {
+    if (this.lastDim && this.sk.ents.some((e) => e.shape === this.lastDim)) return this.lastDim;
+    this.lastDim = null;
+    for (let i = this.sk.ents.length - 1; i >= 0; i--) {
+      const s = this.sk.ents[i].shape;
+      if (s.t === 'dim') { this.lastDim = s; break; }
+    }
+    return this.lastDim;
+  }
+
+  private contDim(x: number, y: number): DimShape | null {
+    const d = this.findLastDim();
+    if (!d) return null;
+    return { ...d, x1: d.x2, y1: d.y2, x2: x, y2: y, tx: undefined };
+  }
+
+  private gap(): number {
+    return this.hatchGap > 0 ? this.hatchGap : this.sk.textH > 0 ? this.sk.textH : 1;
+  }
+
+  /* ------------------------------ ARRAY ------------------------------ */
+
+  private arrayAsk() {
+    const a = this.arr;
+    const posInt = (max: number) => (v: number) => (v >= 1 && v <= max && v === Math.floor(v) ? null : `Hãy nhập số nguyên từ 1 đến ${max}.`);
+    this.askValue('Kiểu mảng', a.polar ? 'P' : 'R', (s) => {
+      const k = s.trim().toUpperCase();
+      if (k !== 'R' && k !== 'P') return 'Gõ R (chữ nhật) hoặc P (tròn).';
+      a.polar = k === 'P';
+      if (a.polar) { this.pts = []; this.stage = 'pt'; return null; }
+      const b = unionBounds(this.selEnts(2000).map((e) => boundsOf(e.shape)));
+      const w = b ? b.maxX - b.minX : 0, h = b ? b.maxY - b.minY : 0;
+      const run = () => { this.arrayRect(); this.exit(true); };
+      const askDx = () => (a.cols > 1
+        ? this.askNum('Khoảng cách giữa các cột (theo X, số âm = sang trái)', a.dx || niceStep(w), (v) => (v !== 0 ? null : 'Khoảng cách phải khác 0.'), (v) => { a.dx = v; run(); })
+        : run());
+      const askDy = () => (a.rows > 1
+        ? this.askNum('Khoảng cách giữa các hàng (theo Y, số âm = xuống dưới)', a.dy || niceStep(h), (v) => (v !== 0 ? null : 'Khoảng cách phải khác 0.'), (v) => { a.dy = v; askDx(); })
+        : askDx());
+      this.askNum('Số hàng', a.rows, posInt(500), (r) => {
+        a.rows = r;
+        this.askNum('Số cột', a.cols, posInt(500), (c) => {
+          a.cols = c;
+          if (r * c < 2) { this.cb.onMessage('Cần ít nhất 2 phần tử (hàng × cột).'); this.exit(); return; }
+          askDy();
+        });
+      });
+      return null;
+    }, { text: true, opts: [{ key: 'R', label: 'Chữ nhật – hàng × cột', on: !a.polar }, { key: 'P', label: 'Tròn – quanh tâm', on: a.polar }] });
+  }
+
+  private arrayRect() {
+    const a = this.arr, src = this.selEnts();
+    if (src.length * a.rows * a.cols > 60000) { this.cb.onMessage('Mảng quá lớn (trên 60 000 đối tượng). Hãy giảm số hàng, số cột.'); return; }
+    const out: Proto[] = [];
+    for (let i = 0; i < a.rows; i++) for (let j = 0; j < a.cols; j++) {
+      if (!i && !j) continue;
+      const m: Mat = { a: 1, b: 0, c: 0, d: 1, e: j * a.dx, f: i * a.dy };
+      for (const e of src) out.push({ ...strip(e), shape: transformShape(e.shape, m) });
+    }
+    this.sk.addEnts(out);
+    this.cb.onMessage(`Đã tạo mảng ${a.rows} hàng × ${a.cols} cột.`);
+  }
+
+  private arrayPolar(cx: number, cy: number) {
+    const a = this.arr, src = this.selEnts();
+    if (src.length * a.n > 60000) { this.cb.onMessage('Mảng quá lớn (trên 60 000 đối tượng).'); return; }
+    const full = Math.abs(Math.abs(a.ang) - 360) < 1e-9;
+    const step = ((full ? a.ang / a.n : a.ang / (a.n - 1)) * Math.PI) / 180;
+    const out: Proto[] = [];
+    for (let k = 1; k < a.n; k++) {
+      const m = rotateMat(cx, cy, k * step);
+      for (const e of src) out.push({ ...strip(e), shape: transformShape(e.shape, m) });
+    }
+    this.sk.addEnts(out);
+    this.cb.onMessage(`Đã tạo mảng tròn ${a.n} phần tử.`);
+  }
+
+  /* ------------------------------ HATCH ------------------------------ */
+
+  /** Tô vùng kín có đường bao là đa giác `loop`. */
+  private hatchLoop(loop: number[]): boolean {
+    const h = hatchShape(loop, this.hatchPat, this.gap());
+    if (!h) { this.cb.onMessage('Không tô được vùng này (vùng quá nhỏ so với khoảng cách nét gạch, hoặc quá lớn).'); return false; }
+    this.sk.add([h]);
+    return true;
+  }
+
+  /** Đường bao kín tại (x,y): nhấp ngay trên đường bao, hoặc vào bên trong (lấy vùng nhỏ nhất chứa điểm). */
+  private loopAt(x: number, y: number): number[] | null {
+    const pk = this.pickAny(x, y);
+    if (pk) { const l = loopOf(pk.e.shape); if (l) return l; }
+    let best: number[] | null = null, bestA = Infinity;
+    const tryShape = (s: Shape) => {
+      const b = boundsOf(s);
+      if (x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) return;
+      const l = loopOf(s);
+      if (!l || !pointInPolygon(x, y, l)) return;
+      const a = Math.abs(polygonArea(l));
+      if (a < bestA) { bestA = a; best = l; }
+    };
+    for (const e of this.sk.ents) if (this.view.layerVisible(e.layer)) tryShape(e.shape);
+    // bản vẽ gốc: xét các đối tượng mà tia ngang từ điểm nhấp đi qua
+    const bi = this.base(), idx = this.v.snapIndex(), ex = this.v.extents();
+    if (bi && idx && ex) {
+      const p = this.v.space!.prims;
+      const eps = 1e-9 * Math.max(1, Math.abs(y));
+      const seen = new Set<number>();
+      for (const it of idx.tree.search({ minX: x, minY: y - eps, maxX: Math.max(ex.maxX, x), maxY: y + eps })) {
+        const ent = it.k === 0 ? p.segEnt[it.i] : it.k === 1 ? p.arcEnt[it.i] : -1;
+        if (ent < 0 || !this.v.entVisible(ent)) continue;
+        const k = bi.key(ent);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        if (seen.size > 600) break;
+        tryShape(bi.proto(k).shape);
+      }
+    }
+    return best;
+  }
+
+  private hatchAt(x: number, y: number) {
+    const l = this.loopAt(x, y);
+    if (!l) {
+      this.cb.onMessage('Không thấy vùng kín ở đây. Vùng tô phải là polyline kín, chữ nhật, đa giác hoặc đường tròn — hoặc chọn “Vẽ đường bao” để chỉ từng đỉnh.');
+      return;
+    }
+    this.hatchLoop(l);
+  }
+
+  /* ------------------------------ MATCHPROP ------------------------------ */
+
+  private matchAt(x: number, y: number) {
+    const pk = this.pickAny(x, y);
+    if (!pk) { this.cb.onMessage('Hãy chạm vào một đối tượng.'); return; }
+    if (!this.picked) { this.picked = pk; return; }
+    const src = this.picked.e;
+    const patch = { layer: src.layer, color: src.color, lt: src.lt };
+    this.sk.batch(() => {
+      const id = pk.id >= 0 ? pk.id : this.adopt(pk.key);
+      this.sk.setProps([id], patch);
+    });
+  }
+
+  /* ------------------------------ kích thước bán kính / góc, leader ------------------------------ */
+
+  private radialPick(x: number, y: number) {
+    const pk = this.pickAny(x, y);
+    const t = pk?.e.shape.t;
+    if (!pk || (t !== 'circle' && t !== 'arc')) {
+      this.cb.onMessage(t === 'group' || t === 'pline' ? 'Đối tượng này là khối / polyline. Phá bằng X rồi ghi kích thước cung, đường tròn.' : 'Hãy nhấp vào đường tròn hoặc cung.');
+      return;
+    }
+    this.picked = pk;
+    this.pts = [];
+    this.stage = 'pt';
+  }
+
+  /** Đoạn thẳng của đối tượng gần (x,y) nhất (đường thẳng, hoặc một cạnh của polyline). */
+  private segAt(pk: Picked, x: number, y: number): LineShape | null {
+    const s = pk.e.shape;
+    if (s.t === 'line') return s;
+    if (s.t !== 'pline') return null;
+    let best: LineShape | null = null, bd = Infinity;
+    for (const q of explodeShape(s) ?? []) {
+      const d = distTo(q, x, y);
+      if (q.t === 'line' && d < bd) { bd = d; best = q; }
+    }
+    return best;
+  }
+
+  private angPick(x: number, y: number) {
+    const pk = this.pickAny(x, y);
+    const l = pk ? this.segAt(pk, x, y) : null;
+    if (!l) { this.cb.onMessage('Hãy nhấp vào một đường thẳng (hoặc cạnh của polyline).'); return; }
+    if (!this.angA) { this.angA = l; return; }
+    if (l === this.angA) return;
+    const d1x = this.angA.x2 - this.angA.x1, d1y = this.angA.y2 - this.angA.y1, d2x = l.x2 - l.x1, d2y = l.y2 - l.y1;
+    if (Math.abs(d1x * d2y - d1y * d2x) < 1e-9 * Math.hypot(d1x, d1y) * Math.hypot(d2x, d2y)) {
+      this.cb.onMessage('Hai đường thẳng song song, không có góc để đo.');
+      this.angA = null;
+      return;
+    }
+    this.angB = l;
+    this.pts = [];
+    this.stage = 'pt';
+  }
+
+  private finishLeader(text: string) {
+    const s = leaderShape(this.pts, text, this.sk.textH, this.sk.dim);
+    if (s) this.sk.add([s]);
+    this.restart();
+  }
+
+  /* ------------------------------ chép / dán ------------------------------ */
+
+  /** COPYCLIP (Ctrl+C) / CUTCLIP (Ctrl+X): chép các đối tượng đang chọn vào bộ nhớ tạm. */
+  copyClip(cut = false) {
+    this.syncSel();
+    if (!this.selCount) { this.cb.onMessage('Chọn đối tượng trước rồi mới chép.'); return; }
+    if (this.selCount > MAX_ADOPT) { this.cb.onMessage(`Đang chọn quá nhiều đối tượng (tối đa ${MAX_ADOPT}) để chép một lần.`); return; }
+    const ents = this.selEnts().map(strip);
+    const b = unionBounds(ents.map((e) => boundsOf(e.shape)));
+    if (!b) return;
+    const names = new Set(ents.map((e) => e.layer));
+    this.clip = { ents, layers: [...names].map((name) => ({ name, color: this.view.layerColor(name) })), x: b.minX, y: b.minY };
+    this.cb.onClip?.(this.clip);
+    const n = ents.length;
+    if (cut) this.eraseNow();
+    this.cb.onMessage(`Đã ${cut ? 'cắt' : 'chép'} ${n} đối tượng. Dán bằng Ctrl+V (lệnh PASTECLIP) — kể cả sang bản vẽ khác.`);
+    this.changed();
+  }
+
+  private pasteAt(x: number, y: number) {
+    const c = this.clip;
+    if (!c) return;
+    const m: Mat = { a: 1, b: 0, c: 0, d: 1, e: x - c.x, f: y - c.y };
+    for (const l of c.layers) {
+      if (this.view.layerIndex(l.name) >= 0) continue;
+      this.view.ensureLayer(l.name, l.color);
+      if (!this.sk.layers.some((q) => q.name === l.name)) this.sk.layers.push({ name: l.name, color: l.color });
+    }
+    const ids = this.sk.addEnts(c.ents.map((e) => ({ ...e, shape: transformShape(e.shape, m) })));
+    this.clearSel();
+    for (const id of ids) this.sel.add(id);
+    this.cb.onMessage(`Đã dán ${ids.length} đối tượng.`);
+  }
+
+  /* ------------------------------ điểm nắm (grip) ------------------------------ */
+
+  /** Điểm nắm của các đối tượng đang chọn (khi không chạy lệnh nào). */
+  grips(): Grip[] {
+    if (this.cmd || this.ask || !this.selCount || this.selCount > 60) return [];
+    const out: Grip[] = [];
+    const put = (s: Shape, id: number, key: number) => {
+      const g = gripsOf(s);
+      if (g.length > 400) return;
+      for (let i = 0; i < g.length; i += 2) out.push({ x: g[i], y: g[i + 1], id, key, i: i / 2 });
+    };
+    if (this.sel.size) for (const e of this.sk.ents) if (this.sel.has(e.id)) put(e.shape, e.id, -1);
+    const b = this.base();
+    if (b) for (const k of this.bsel) put(b.proto(k).shape, -1, k);
+    return out;
+  }
+
+  private gripAt(sx: number, sy: number): Grip | null {
+    const r = this.fine ? 8 : 20;
+    let best: Grip | null = null, bd = r;
+    for (const g of this.grips()) {
+      const [x, y] = this.v.toScreen(g.x, g.y);
+      const d = Math.max(Math.abs(x - sx), Math.abs(y - sy));
+      if (d <= bd) { bd = d; best = g; }
+    }
+    return best;
+  }
+
+  private gripShape(g: Grip): Shape | null {
+    if (g.id >= 0) return this.sk.get(g.id)?.shape ?? null;
+    return this.base()?.proto(g.key).shape ?? null;
+  }
+
+  private startGrip(g: Grip) {
+    this.grip = g;
+    this.hotGrip = null;
+    this.cmd = 'grip';
+    this.stage = 'pt';
+    this.pts = [g.x, g.y];
+    this.cursor = this.fine ? { x: g.x, y: g.y, type: null, ent: -1 } : null;
+    this.view.hot = -1;
+    this.hotBase = -1;
+  }
+
+  private dropGrip(x: number, y: number) {
+    const g = this.grip;
+    if (!g) return;
+    this.sk.batch(() => {
+      let id = g.id;
+      if (id < 0) {
+        id = this.adopt(g.key);
+        this.bsel.delete(g.key);
+        this.sel.add(id);
+      }
+      this.sk.replace([id], (e) => [moveGrip(e.shape, g.i, x, y)]);
+    });
+  }
+
+  /* ------------------------------ bảng thuộc tính ------------------------------ */
+
+  /** Sửa hình học các đối tượng đang chọn (fn trả về null = giữ nguyên). Một bước hoàn tác. */
+  editShapes(fn: (s: Shape) => Shape | null) {
+    if (!this.selCount) return;
+    this.sk.batch(() => {
+      if (!this.materialize()) return;
+      this.sk.replace([...this.sel], (e) => { const r = fn(e.shape); return r && r !== e.shape ? [r] : null; });
+    });
+    this.changed();
   }
 
   private applyMat(m: Mat, copy = false) {
-    const ids = [...this.sel];
-    if (copy) this.sk.addEnts(this.selEnts().map((e) => ({ layer: e.layer, shape: transformShape(e.shape, m) })));
-    else this.sk.replace(ids, (e) => [transformShape(e.shape, m)]);
+    if (copy) {
+      // bản sao của đối tượng gốc: không cần ẩn bản gốc
+      this.sk.addEnts(this.selEnts().map((e) => ({ ...strip(e), shape: transformShape(e.shape, m) })));
+      return;
+    }
+    this.sk.batch(() => {
+      if (!this.materialize()) return;
+      this.sk.replace([...this.sel], (e) => [transformShape(e.shape, m)]);
+    });
   }
 
   private addPoint(x: number, y: number) {
@@ -804,8 +1472,87 @@ export class DrawTool implements Tool {
       case 'dimlin': case 'dimali':
         if (n < 2) { if (!same) P.push(x, y); }
         else {
-          this.sk.add([this.dimFrom(x, y)]);
+          const d = this.dimFrom(x, y);
+          this.sk.add([d]);
+          this.lastDim = d as DimShape;
           this.restart();
+        }
+        break;
+      case 'dimcont': {
+        const d = this.contDim(x, y);
+        if (d && Math.hypot(x - d.x1, y - d.y1) > 1e-9) { this.sk.add([d]); this.lastDim = d; }
+        break;
+      }
+      case 'dimrad': case 'dimdia': {
+        const c = this.picked?.e.shape;
+        if (c && (c.t === 'circle' || c.t === 'arc')) this.sk.add([radialDim(c, x, y, this.cmd === 'dimdia', this.sk.textH, this.sk.dim)]);
+        this.restart();
+        break;
+      }
+      case 'dimang': {
+        const d = this.angA && this.angB ? angularDim(this.angA, this.angB, x, y, this.sk.textH, this.sk.dim) : null;
+        if (d) this.sk.add([d]);
+        this.restart();
+        break;
+      }
+      case 'leader':
+        if (same) return;
+        P.push(x, y);
+        if (P.length >= 4) this.stage = 'txt';
+        break;
+      case 'hatch':
+        if (!same) P.push(x, y);
+        break;
+      case 'paste':
+        this.pasteAt(x, y);
+        this.exit(false);
+        break;
+      case 'grip':
+        this.dropGrip(x, y);
+        this.exit(false);
+        break;
+      case 'window':
+        if (!n) P.push(x, y);
+        else if (Math.abs(x - P[0]) > 1e-9 && Math.abs(y - P[1]) > 1e-9) {
+          const done = this.onWindow, r = rectOf(P[0], P[1], x, y);
+          this.onWindow = null;
+          this.exit(false);
+          done?.(r);
+        }
+        break;
+      case 'array':
+        if (n) return;
+        P.push(x, y);
+        this.stage = 'val';
+        this.askNum('Tổng số phần tử (kể cả đối tượng gốc)', this.arr.n, (v) => (v >= 2 && v <= 1000 && v === Math.floor(v) ? null : 'Hãy nhập số nguyên từ 2 đến 1000.'), (cnt) => {
+          this.arr.n = cnt;
+          this.askNum('Góc phủ (độ; 360 = trọn vòng, số âm = cùng chiều kim đồng hồ)', this.arr.ang, (v) => (v !== 0 && Math.abs(v) <= 360 ? null : 'Góc phải khác 0 và không quá 360.'), (ang) => {
+            this.arr.ang = ang;
+            this.arrayPolar(P[0], P[1]);
+            this.exit(true);
+          });
+        });
+        break;
+      case 'stretch':
+        if (n === 0) P.push(x, y);
+        else if (n === 1) {
+          if (same) return;
+          const r = rectOf(P[0], P[1], x, y);
+          this.clearSel();
+          for (const e of this.sk.ents) if (this.view.layerVisible(e.layer) && hitRect(e.shape, r, true)) this.sel.add(e.id);
+          const bi = this.base(), idx = this.v.snapIndex();
+          if (bi && idx) for (const k of bi.inRect(r, true, idx.tree, this.v.entVisible)) this.bsel.add(k);
+          if (!this.selCount) { this.cb.onMessage('Khung chọn không chạm đối tượng nào.'); this.pts = []; }
+          else P.push(x, y);
+        } else if (n === 2) P.push(x, y);
+        else {
+          const r = rectOf(P[0], P[1], P[2], P[3]);
+          const dx = x - P[4], dy = y - P[5];
+          this.sk.batch(() => {
+            if (!this.materialize()) return;
+            this.sk.replace([...this.sel], (e) => { const q = stretchShape(e.shape, r, dx, dy); return q === e.shape ? null : [q]; });
+          });
+          this.exit(true);
         }
         break;
       case 'move':
@@ -842,10 +1589,11 @@ export class DrawTool implements Tool {
   /* ------------------------------ chọn đối tượng ------------------------------ */
 
   /** Đối tượng vẽ thêm gần (x,y) nhất trong bán kính r; -1 nếu không có. */
-  pickAt(x: number, y: number, r = this.snapRadiusWorld(this.fine ? 10 : 22)): number {
+  pickAt(x: number, y: number, r = this.snapRadiusWorld(this.fine ? 10 : 22), textOnly = false): number {
     let best = -1, bd = r;
     for (const e of this.sk.ents) {
       if (!this.view.layerVisible(e.layer)) continue;
+      if (textOnly && e.shape.t !== 'text' && e.shape.t !== 'dim') continue;
       const d = distTo(e.shape, x, y);
       if (d < bd) { bd = d; best = e.id; }
     }
@@ -859,68 +1607,125 @@ export class DrawTool implements Tool {
     const r: Bounds = { minX: Math.min(b.x0, b.x1), minY: Math.min(b.y0, b.y1), maxX: Math.max(b.x0, b.x1), maxY: Math.max(b.y0, b.y1) };
     if (r.maxX - r.minX < 1e-12 || r.maxY - r.minY < 1e-12) return;
     const crossing = b.x1 < b.x0;
-    let n = 0;
     for (const e of this.sk.ents) {
       if (!this.view.layerVisible(e.layer) || !hitRect(e.shape, r, crossing)) continue;
-      if (!this.sel.has(e.id)) n++;
       this.sel.add(e.id);
     }
-    if (!n && !this.sk.ents.length) this.cb.onMessage('Chỉ chọn được nét bạn vẽ thêm (bản vẽ gốc không sửa được).');
+    const bi = this.base(), idx = this.v.snapIndex();
+    if (bi && idx) for (const k of bi.inRect(r, crossing, idx.tree, this.v.entVisible)) this.bsel.add(k);
   }
 
   /** Hình học bản vẽ gốc trong khung b (làm dao cắt cho TRIM / EXTEND). */
-  private baseGeom(b: Bounds): Geom {
+  private baseGeom(b: Bounds, skipKey = -1): Geom {
     const g: Geom = { segs: [], arcs: [] };
     const sp = this.v.space, idx = this.v.snapIndex();
     if (!sp || !idx || this.v.spaceIdx !== 0) return g;
     const items = idx.tree.search(b);
     if (items.length > 30000) return g;
     const p = sp.prims;
+    const bi = skipKey >= 0 ? this.base() : null;
+    const skip = (ent: number) => !this.v.entVisible(ent) || (bi !== null && bi.key(ent) === skipKey);
     for (const it of items) {
       if (it.k === 0) {
-        if (!this.v.entVisible(p.segEnt[it.i])) continue;
+        if (skip(p.segEnt[it.i])) continue;
         g.segs.push(p.segs[4 * it.i], p.segs[4 * it.i + 1], p.segs[4 * it.i + 2], p.segs[4 * it.i + 3]);
       } else if (it.k === 1) {
-        if (!this.v.entVisible(p.arcEnt[it.i])) continue;
+        if (skip(p.arcEnt[it.i])) continue;
         g.arcs.push(arcAt(p, it.i));
       }
     }
     return g;
   }
 
-  private cuttersFor(id: number, b: Bounds): Geom[] {
+  private cuttersFor(pk: Picked, b: Bounds): Geom[] {
     const out: Geom[] = [];
     for (const e of this.sk.ents) {
-      if (e.id === id || !this.view.layerVisible(e.layer) || e.shape.t === 'text' || e.shape.t === 'dim') continue;
+      if (e.id === pk.id || !this.view.layerVisible(e.layer) || e.shape.t === 'text' || e.shape.t === 'dim' || e.shape.t === 'fill') continue;
+      const eb = boundsOf(e.shape);
+      if (eb.maxX < b.minX || eb.minX > b.maxX || eb.maxY < b.minY || eb.minY > b.maxY) continue;
       out.push(geomOf(e.shape));
     }
-    out.push(this.baseGeom(b));
+    out.push(this.baseGeom(b, pk.key));
     return out;
   }
 
   /** FILLET: chọn lần lượt hai đường thẳng. */
   private filletAt(x: number, y: number) {
-    const id = this.pickAt(x, y);
-    const e = id >= 0 ? this.sk.get(id) : null;
-    if (!e) { this.cb.onMessage('Hãy nhấp vào đường thẳng bạn đã vẽ.'); return; }
-    if (e.shape.t !== 'line') { this.cb.onMessage('Bo góc hiện chỉ làm được với hai đường thẳng (phá polyline bằng X trước).'); return; }
-    if (this.target < 0 || this.target === id || !this.sk.get(this.target)) {
-      this.target = id;
+    const pk = this.pickAny(x, y);
+    if (!pk) { this.cb.onMessage('Hãy nhấp vào một đường thẳng.'); return; }
+    if (pk.e.shape.t !== 'line') { this.cb.onMessage('Bo góc hiện chỉ làm được với hai đường thẳng (phá polyline, block bằng X trước).'); return; }
+    const a = this.picked;
+    if (!a || (a.id === pk.id && a.key === pk.key) || (a.id >= 0 && !this.sk.get(a.id))) {
+      this.picked = pk;
+      this.target = 0;
       this.pickPt = [x, y];
       return;
     }
-    const a = this.sk.get(this.target)!;
-    const r = filletLines(a.shape as LineShape, this.pickPt, e.shape, [x, y], this.filletR);
-    if (typeof r === 'string') { this.cb.onMessage(r); this.target = -1; return; }
-    const first = this.target;
-    this.sk.replace([first, id], (o) => (o.id === first ? (r.arc ? [r.l1, r.arc] : [r.l1]) : [r.l2]));
+    const r = filletLines(a.e.shape as LineShape, this.pickPt, pk.e.shape, [x, y], this.filletR);
+    this.picked = null;
     this.target = -1;
+    if (typeof r === 'string') { this.cb.onMessage(r); return; }
+    this.sk.batch(() => {
+      this.swap(a, r.arc ? [r.l1, r.arc] : [r.l1]);
+      this.swap(pk, [r.l2]);
+    });
+  }
+
+  /** TEXTEDIT: sửa nội dung chữ. */
+  private editTextAt(x: number, y: number) {
+    const pk = this.pickAny(x, y, true);
+    const sh = pk?.e.shape;
+    if (pk && sh && sh.t === 'dim') {
+      const cur = sh.tx ?? '<>';
+      this.askValue('Chữ kích thước (<> = số đo thật; ví dụ <> mm, hoặc gõ số khác)', cur, (str) => {
+        const tx = str.trim();
+        this.swap(pk, [{ ...sh, tx: !tx || tx === '<>' ? undefined : tx }]);
+        return null;
+      }, { text: true });
+      return;
+    }
+    if (!pk || !sh || sh.t !== 'text') {
+      this.cb.onMessage(sh?.t === 'group' ? 'Chữ này nằm trong khối (block, kích thước). Phá khối bằng X rồi sửa.' : 'Hãy nhấp vào một dòng chữ.');
+      return;
+    }
+    const cur = textString(sh);
+    this.askValue('Nội dung chữ mới', cur, (str) => {
+      if (!str.trim()) return 'Nội dung chữ không được để trống.';
+      if (str !== cur) this.swap(pk, [withText(sh, str)]);
+      return null;
+    }, { text: true });
+  }
+
+  /** Chạm đúp / nhấp đúp: sửa chữ hoặc kích thước tại đó. */
+  onDoubleTap(sx: number, sy: number): boolean {
+    return this.editAt(sx, sy);
+  }
+
+  /** Cho người dùng chỉ hai góc của một khung chữ nhật (chọn vùng in). */
+  pickWindow(done: (r: Bounds) => void) {
+    this.exit(false);
+    this.onWindow = done;
+    this.cmd = 'window';
+    this.stage = 'pt';
+    this.pts = [];
+    this.changed();
+  }
+
+  /** Nhấp đúp: sửa chữ tại chỗ. Trả về true nếu có chữ ở đó. */
+  editAt(sx: number, sy: number): boolean {
+    if (this.cmd || !this.v.space) return false;
+    const [x, y] = this.v.toWorld(sx, sy);
+    const pk = this.pickAny(x, y, true);
+    if (!pk || (pk.e.shape.t !== 'text' && pk.e.shape.t !== 'dim')) return false;
+    this.clearSel();
+    this.editTextAt(x, y);
+    return true;
   }
 
   private trimAt(x: number, y: number) {
-    const id = this.pickAt(x, y);
-    const e = id >= 0 ? this.sk.get(id) : null;
-    if (!e) { this.cb.onMessage('Hãy chạm vào nét bạn đã vẽ (bản vẽ gốc không cắt được).'); return; }
+    const pk = this.pickAny(x, y);
+    if (!pk) { this.cb.onMessage('Hãy chạm vào một nét.'); return; }
+    const e = pk.e;
     const extend = this.cmd === 'extend';
     const bb = boundsOf(e.shape);
     let far = 0;
@@ -930,7 +1735,7 @@ export class DrawTool implements Tool {
       far = Math.hypot(ex.maxX - ex.minX, ex.maxY - ex.minY) * 2 + 1;
       area = { minX: Math.min(ex.minX, bb.minX) - far, minY: Math.min(ex.minY, bb.minY) - far, maxX: Math.max(ex.maxX, bb.maxX) + far, maxY: Math.max(ex.maxY, bb.maxY) + far };
     }
-    const cutters = this.cuttersFor(id, area);
+    const cutters = this.cuttersFor(pk, area);
     const one = (s: Shape, cut: Geom[]): Shape[] | null => {
       if (extend) {
         if (s.t !== 'line') return null;
@@ -959,8 +1764,7 @@ export class DrawTool implements Tool {
         : 'Không có giao điểm với nét khác để cắt. Dùng Xoá nếu muốn bỏ cả nét.');
       return;
     }
-    const keep = res;
-    this.sk.replace([id], () => keep);
+    this.swap(pk, res);
   }
 
   /* ------------------------------ sự kiện chạm / chuột ------------------------------ */
@@ -976,22 +1780,27 @@ export class DrawTool implements Tool {
     }
     if (this.stage === 'pick') {
       if (this.cmd === 'offset') {
-        const id = this.pickAt(x, y);
-        const e = id >= 0 ? this.sk.get(id) : null;
-        if (!e) this.cb.onMessage('Hãy chạm vào nét bạn đã vẽ.');
-        else if (e.shape.t === 'text' || e.shape.t === 'dim') this.cb.onMessage('Không tạo song song được cho chữ và kích thước.');
-        else { this.target = id; this.stage = 'side'; }
+        const pk = this.pickAny(x, y);
+        const t = pk?.e.shape.t;
+        if (!pk) this.cb.onMessage('Hãy chạm vào một nét.');
+        else if (t !== 'line' && t !== 'pline' && t !== 'circle' && t !== 'arc') this.cb.onMessage('Chỉ tạo song song được cho đường thẳng, polyline, cung và đường tròn.');
+        else { this.picked = pk; this.stage = 'side'; }
       } else if (this.cmd === 'fillet') this.filletAt(x, y);
+      else if (this.cmd === 'ed') this.editTextAt(x, y);
+      else if (this.cmd === 'hatch') this.hatchAt(x, y);
+      else if (this.cmd === 'matchprop') this.matchAt(x, y);
+      else if (this.cmd === 'dimrad' || this.cmd === 'dimdia') this.radialPick(x, y);
+      else if (this.cmd === 'dimang') this.angPick(x, y);
       else this.trimAt(x, y);
       this.changed();
       return;
     }
     if (this.stage === 'side') {
-      const e = this.sk.get(this.target);
+      const e = this.picked?.e;
       const s = e ? offsetShape(e.shape, this.offsetDist, x, y) : null;
-      if (e && s) this.sk.addEnts([{ layer: e.layer, shape: s }]);
+      if (e && s) this.sk.addEnts([{ ...strip(e), shape: s }]);
       else this.cb.onMessage('Không tạo được nét song song ở phía đó.');
-      this.target = -1;
+      this.picked = null;
       this.stage = 'pick';
       this.changed();
       return;
@@ -1004,17 +1813,33 @@ export class DrawTool implements Tool {
       this.changed();
       return;
     }
+    const g = !this.cmd ? this.gripAt(sx, sy) : null;
+    if (g) { this.startGrip(g); this.changed(); return; }
+    if (!this.toggleAt(x, y)) {
+      const any = this.sk.ents.length > 0 || this.v.space.ents.length > 0;
+      if (this.fine && any) {
+        // máy tính: nhấp vào chỗ trống → bắt đầu khung chọn, nhấp lần nữa để kết thúc
+        this.box = { x0: x, y0: y, x1: x, y1: y, drag: false };
+      } else if (!any && !this.cmd) {
+        this.cb.onMessage('Chọn một lệnh vẽ (Đường thẳng, Chữ nhật, Đường tròn…) để bắt đầu.');
+      }
+    }
+    this.changed();
+  }
+
+  /** Chọn / bỏ chọn đối tượng tại (x,y). Trả về false nếu không có gì ở đó. */
+  private toggleAt(x: number, y: number): boolean {
     const id = this.pickAt(x, y);
     if (id >= 0) {
       if (this.sel.has(id)) this.sel.delete(id);
       else this.sel.add(id);
-    } else if (this.fine && this.sk.ents.length) {
-      // máy tính: nhấp vào chỗ trống → bắt đầu khung chọn, nhấp lần nữa để kết thúc
-      this.box = { x0: x, y0: y, x1: x, y1: y, drag: false };
-    } else if (!this.sk.ents.length && !this.cmd) {
-      this.cb.onMessage('Chọn một lệnh vẽ (Đường thẳng, Chữ nhật, Đường tròn…) để bắt đầu.');
+      return true;
     }
-    this.changed();
+    const key = this.pickBase(x, y);
+    if (key < 0) return false;
+    if (this.bsel.has(key)) this.bsel.delete(key);
+    else this.bsel.add(key);
+    return true;
   }
 
   onHover(sx: number, sy: number) {
@@ -1024,10 +1849,14 @@ export class DrawTool implements Tool {
     if (this.stage === 'pt') {
       this.cursor = this.snapAt(sx, sy);
       this.view.hot = -1;
+      this.hotBase = -1;
     } else {
       this.cursor = this.stage === 'side' ? { x, y, type: null, ent: -1 } : null;
       if (this.box && !this.box.drag) { this.box.x1 = x; this.box.y1 = y; }
-      this.view.hot = this.stage === 'txt' || this.stage === 'val' || this.stage === 'side' ? -1 : this.pickAt(x, y);
+      const idle = this.stage === 'txt' || this.stage === 'val' || this.stage === 'side' || !!this.box || !!this.ask;
+      this.hotGrip = !this.cmd && !this.box ? this.gripAt(sx, sy) : null;
+      this.view.hot = idle || this.hotGrip ? -1 : this.pickAt(x, y);
+      this.hotBase = idle || this.hotGrip || this.view.hot >= 0 ? -1 : this.pickBase(x, y);
     }
     this.changed();
   }
@@ -1037,6 +1866,7 @@ export class DrawTool implements Tool {
     this.mouse = null;
     this.cursor = null;
     this.view.hot = -1;
+    this.hotBase = -1;
     this.changed();
   }
 
@@ -1077,8 +1907,7 @@ export class DrawTool implements Tool {
       if (tiny) {
         // chỉ chạm: chọn / bỏ chọn một đối tượng
         this.box = null;
-        const id = this.pickAt(x, y);
-        if (id >= 0) { if (this.sel.has(id)) this.sel.delete(id); else this.sel.add(id); }
+        this.toggleAt(x, y);
       } else {
         this.box.x1 = x; this.box.y1 = y;
         this.applyBox();
@@ -1104,7 +1933,7 @@ export class DrawTool implements Tool {
     const n = P.length / 2;
     const out: Shape[] = [];
     if (this.stage === 'side' && c) {
-      const e = this.sk.get(this.target);
+      const e = this.picked?.e;
       const s = e ? offsetShape(e.shape, this.offsetDist, c.x, c.y) : null;
       if (s) out.push(s);
       return out;
@@ -1141,6 +1970,50 @@ export class DrawTool implements Tool {
         if (n === 1 && c) lineTo(c.x, c.y);
         else if (n === 2 && c) out.push(this.dimFrom(c.x, c.y));
         break;
+      case 'dimcont': {
+        const d = c ? this.contDim(c.x, c.y) : null;
+        if (d) out.push(d);
+        break;
+      }
+      case 'dimrad': case 'dimdia': {
+        const q = this.picked?.e.shape;
+        if (c && q && (q.t === 'circle' || q.t === 'arc')) out.push(radialDim(q, c.x, c.y, this.cmd === 'dimdia', this.sk.textH, this.sk.dim));
+        break;
+      }
+      case 'dimang': {
+        const d = c && this.angA && this.angB ? angularDim(this.angA, this.angB, c.x, c.y, this.sk.textH, this.sk.dim) : null;
+        if (d) out.push(d);
+        break;
+      }
+      case 'leader':
+        if (n === 1 && c) { const d = leaderShape([P[0], P[1], c.x, c.y], '', this.sk.textH, this.sk.dim); if (d) out.push(d); }
+        else if (n >= 2) { const d = leaderShape(P, '', this.sk.textH, this.sk.dim); if (d) out.push(d); }
+        break;
+      case 'hatch':
+        if (n) out.push({ t: 'pline', pts: c ? [...P, c.x, c.y] : P.slice(), closed: n >= 2 });
+        break;
+      case 'paste':
+        if (c && this.clip) {
+          const m: Mat = { a: 1, b: 0, c: 0, d: 1, e: c.x - this.clip.x, f: c.y - this.clip.y };
+          for (const e of this.clip.ents.slice(0, 300)) out.push(transformShape(e.shape, m));
+        }
+        break;
+      case 'grip': {
+        const q = this.grip ? this.gripShape(this.grip) : null;
+        if (c && q && this.grip) { out.push(moveGrip(q, this.grip.i, c.x, c.y)); lineTo(c.x, c.y); }
+        break;
+      }
+      case 'window':
+        if (n === 1 && c) out.push({ t: 'pline', pts: [P[0], P[1], c.x, P[1], c.x, c.y, P[0], c.y], closed: true });
+        break;
+      case 'stretch':
+        if (n === 1 && c) out.push({ t: 'pline', pts: [P[0], P[1], c.x, P[1], c.x, c.y, P[0], c.y], closed: true });
+        else if (n === 3 && c) {
+          const r = rectOf(P[0], P[1], P[2], P[3]);
+          for (const e of this.selEnts(300)) out.push(stretchShape(e.shape, r, c.x - P[4], c.y - P[5]));
+          lineTo(c.x, c.y);
+        }
+        break;
       case 'move': case 'copy': case 'rotate': case 'mirror': {
         if (!n || !c) break;
         let m: Mat | null = null;
@@ -1148,7 +2021,7 @@ export class DrawTool implements Tool {
         else if (Math.hypot(c.x - P[0], c.y - P[1]) > 1e-9) {
           m = this.cmd === 'rotate' ? rotateMat(P[0], P[1], Math.atan2(c.y - P[1], c.x - P[0])) : mirrorMat(P[0], P[1], c.x, c.y);
         }
-        if (m) for (const e of this.selEnts().slice(0, 300)) out.push(transformShape(e.shape, m));
+        if (m) for (const e of this.selEnts(300)) out.push(transformShape(e.shape, m));
         lineTo(c.x, c.y);
         break;
       }
@@ -1170,13 +2043,48 @@ export class DrawTool implements Tool {
       case 'rect': return `${fmt(Math.abs(dx))} × ${fmt(Math.abs(dy))}`;
       case 'rotate': return `${fmt(ang)}°`;
       case 'arc': case 'dimlin': case 'dimali': return this.pts.length === 2 ? fmt(L) : '';
+      case 'stretch': return this.pts.length === 6 ? `${fmt(L)}  ∠ ${fmt(ang)}°` : '';
+      case 'hatch': case 'array': return '';
+      case 'window': return `${fmt(Math.abs(dx))} × ${fmt(Math.abs(dy))}`;
       default: return `${fmt(L)}  ∠ ${fmt(ang)}°`;
     }
   }
 
   drawOverlay(ctx: CanvasRenderingContext2D, v: Viewer) {
     const map: MapFn = (x, y) => v.toScreen(x, y);
+    this.drawBaseSel(ctx, map, v);
+    const tr = this.track;
+    if (tr && this.stage === 'pt' && this.cursor) {
+      // tia dẫn hướng polar
+      const [x0, y0] = map(tr.x, tr.y);
+      const far = Math.hypot(v.W, v.H);
+      ctx.save();
+      ctx.strokeStyle = '#39d353';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 5]);
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x0 + Math.cos(tr.a) * far, y0 - Math.sin(tr.a) * far);
+      ctx.stroke();
+      ctx.restore();
+    }
     this.drawPreview(ctx, map, v.s);
+    const gl = this.grips();
+    if (gl.length) {
+      ctx.save();
+      ctx.lineWidth = 1;
+      for (const g of gl) {
+        const [x, y] = map(g.x, g.y);
+        if (x < -10 || y < -10 || x > v.W + 10 || y > v.H + 10) continue;
+        const hot = this.hotGrip && this.hotGrip.id === g.id && this.hotGrip.key === g.key && this.hotGrip.i === g.i;
+        const r = this.fine ? 4.5 : 6.5;
+        ctx.fillStyle = hot ? '#ff5252' : '#2f7df6';
+        ctx.strokeStyle = '#ffffff';
+        ctx.fillRect(Math.round(x) - r, Math.round(y) - r, 2 * r, 2 * r);
+        ctx.strokeRect(Math.round(x) - r + 0.5, Math.round(y) - r + 0.5, 2 * r - 1, 2 * r - 1);
+      }
+      ctx.restore();
+    }
     // khung chọn
     const b = this.box;
     if (b) {
@@ -1251,6 +2159,53 @@ export class DrawTool implements Tool {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('✥', cx, cy + HANDLE_OFFSET + 1);
+    ctx.restore();
+  }
+
+  /** Tô sáng các đối tượng của bản vẽ gốc đang chọn / đang rê chuột qua. */
+  private drawBaseSel(ctx: CanvasRenderingContext2D, map: MapFn, v: Viewer) {
+    const b = this.base();
+    const pk = this.picked && this.picked.key >= 0 ? this.picked : null;
+    if (!b || (!this.bsel.size && this.hotBase < 0 && !pk)) return;
+    const [x0, y1] = v.toWorld(0, 0), [x1, y0] = v.toWorld(v.W, v.H);
+    const seen = (s: Shape) => {
+      const bb = boundsOf(s);
+      return !(bb.maxX < x0 || bb.minX > x1 || bb.maxY < y0 || bb.minY > y1);
+    };
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#ff9f1a';
+    ctx.fillStyle = 'rgba(255,159,26,0.3)';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    let n = 0;
+    for (const k of this.bsel) {
+      const s = b.proto(k).shape;
+      if (!seen(s)) continue;
+      if (++n > 5000) break;
+      pathSelection(ctx, s, map, v.s);
+    }
+    if (pk) pathSelection(ctx, pk.e.shape, map, v.s);
+    ctx.stroke();
+    ctx.beginPath();
+    n = 0;
+    for (const k of this.bsel) {
+      const s = b.proto(k).shape;
+      if ((s.t !== 'fill' && s.t !== 'group') || !seen(s)) continue;
+      if (++n > 1500) break;
+      pathFill(ctx, s, map);
+    }
+    ctx.fill();
+    if (this.hotBase >= 0 && !this.bsel.has(this.hotBase)) {
+      const s = b.proto(this.hotBase).shape;
+      ctx.setLineDash([]);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(255,159,26,0.75)';
+      ctx.beginPath();
+      pathSelection(ctx, s, map, v.s);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 

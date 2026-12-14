@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
 import type { JSX } from 'preact';
-import { FG_COLOR, type Drawing, type EntInfo } from '../model/types';
+import { FG_COLOR, type Bounds, type Drawing, type EntInfo } from '../model/types';
 import { Viewer } from '../render/viewer';
 import { MeasureTool, SNAP_DEFAULT, SNAP_LABEL, type Measurement, type Mode } from '../tools/measure';
 import type { SnapType } from '../geometry/snap';
 import { loadDrawing } from '../parsers/load';
-import { Units, fmtAngle, fmtNum, UNIT_LABEL, type DispUnit, type DrawUnit } from '../model/units';
+import { Units, fmtAngle, fmtNum, UNIT_LABEL, UNIT_MM, type DispUnit, type DrawUnit } from '../model/units';
 import { cssColor } from '../model/aci';
 import { DESKTOP, NATIVE, listenNativeFiles, nativeShareFile, onNativeBack } from '../native';
 import { stripVn, type VnEnc } from '../text/vn';
@@ -18,7 +18,9 @@ import {
   APP_NAME, APP_VERSION, AUTHOR, DRAW_SHORTCUTS, ENT_NAME, ERR_DWG_HELP, MODE_HINT, MODE_HINT_MOUSE, MODE_NAME, SHORTCUTS, WEB_URL,
 } from '../i18n/vi';
 import { Sketch, type SketchData } from '../sketch/model';
-import { CMDS, DrawTool, SketchView, niceNum, type Cmd } from '../sketch/tool';
+import { CMDS, DrawTool, SketchView, niceNum, type Clip, type Cmd } from '../sketch/tool';
+import { plotPdf, type PlotOptions } from '../export/pdf';
+import { DimStylePanel, PLOT_DEFAULT, PlotPanel, PropsPanel, type PlotState } from './PropsPanel';
 import { blankDxf, extractSketch, writeDxf } from '../sketch/dxf';
 import { DrawBar, NewLayerForm } from './DrawBar';
 import { CadBottom, CadTop, askTextHeight, type CadActions } from './CadShell';
@@ -57,7 +59,8 @@ const DEFAULT_SETTINGS: Settings = {
   showText: true,
 };
 
-type Panel = 'layers' | 'search' | 'settings' | 'about' | 'results' | 'more' | 'install' | 'shortcuts' | 'export' | 'newlayer' | null;
+type Panel = 'layers' | 'search' | 'settings' | 'about' | 'results' | 'more' | 'install' | 'shortcuts' | 'export' | 'newlayer'
+  | 'props' | 'dimstyle' | 'plot' | null;
 
 interface CurrentFile { id: string; name: string; data: ArrayBuffer }
 
@@ -94,6 +97,12 @@ export function App() {
   const sketchTimer = useRef(0);
   const [drawMode, setDrawMode] = useState(false);
   const [cmdText, setCmdText] = useState('');
+  /** Nội dung điền sẵn mà lệnh vừa yêu cầu (sửa chữ, ARRAY…) – để không bị xoá sau khi gửi lệnh. */
+  const askSeed = useRef<string | null>(null);
+  /** Bảng thuộc tính (máy tính: bảng nổi bên phải). */
+  const [propsOpen, setPropsOpen] = useState(false);
+  const [plot, setPlot] = useState<PlotState>(PLOT_DEFAULT);
+  const [plotBusy, setPlotBusy] = useState(false);
   const fileRef = useRef<CurrentFile | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [, bump] = useReducer((x: number) => x + 1, 0);
@@ -247,7 +256,13 @@ export function App() {
     // PiCAD Pro: lớp nét vẽ thêm + công cụ lệnh
     const sk = new Sketch();
     const view = new SketchView(sk, v);
-    const dt = new DrawTool(v, sk, view, { onChange: () => bump(0), onMessage: (m) => { log(m); showToast(m); } });
+    const dt = new DrawTool(v, sk, view, {
+      onChange: () => bump(0),
+      onMessage: (m) => { log(m); showToast(m); },
+      onAskText: (init) => { askSeed.current = init; setCmdText(init); },
+      onClip: (c) => { putKV('clip', c); },
+    });
+    getKV<Clip | null>('clip', null).then((c) => { if (c && Array.isArray(c.ents)) dt.clip = c; });
     dt.fine = FINE_POINTER;
     sketchRef.current = sk;
     drawRef.current = dt;
@@ -256,6 +271,7 @@ export function App() {
       v.requestRender();
       bump(0);
       if (sketchLoading.current) return;
+      v.setHidden(sk.hidden);
       clearTimeout(sketchTimer.current);
       sketchTimer.current = window.setTimeout(saveSketch, 500);
     };
@@ -435,10 +451,13 @@ export function App() {
       }
       if (!d.layers.length) d.layers.push({ name: '0', color: FG_COLOR, off: false, frozen: false });
       sketchLoading.current = true;
-      sk.load(saved);
+      const kept = sk.load(saved, d.spaces[0]?.ents.length ?? 0);
       sketchLoading.current = false;
       if (!d.layers.some((x) => x.name === sk.curLayer)) sk.curLayer = d.layers.some((x) => x.name === '0') ? '0' : d.layers[0].name;
       v.setDrawing(d);
+      v.setHidden(sk.hidden);
+      if (!kept) showToast('File gốc đã khác lần trước nên các chỗ bạn xoá / sửa trên bản vẽ gốc không khôi phục được. Hãy kiểm tra lại bản vẽ.', 8000);
+      setPlot({ ...PLOT_DEFAULT, unitMm: UNIT_MM[new Units(s, d.insunits ?? 0).drawUnit] ?? 1 });
       if (embedded && save) putKV('sketch:' + id, sk.toJSON());
       const st = await getState(id);
       if (st) {
@@ -555,8 +574,11 @@ export function App() {
     log(`${before} ${cmdText.trim()}`.trimEnd());
     // lệnh của ứng dụng (zoom, layer, đo, lưu…) – chỉ khi chưa ở trong lệnh vẽ nào
     if (!dt.cmd && !dt.ask && appCommand(cmdText.trim().toLowerCase())) { setCmdText(''); bump(0); return; }
+    askSeed.current = null;
     const ok = dt.submit(cmdText);
-    if (ok || !cmdText.trim()) setCmdText('');
+    // lệnh vừa mở câu hỏi mới có giá trị điền sẵn: giữ giá trị đó trong ô nhập
+    if (askSeed.current !== null && dt.ask) setCmdText(askSeed.current);
+    else if (ok || !cmdText.trim()) setCmdText('');
   }
 
   /** Lệnh gõ không thuộc nhóm vẽ/sửa. Trả về true nếu đã xử lý. */
@@ -573,8 +595,73 @@ export function App() {
       case 'open': pickFile(); return true;
       case 're': case 'regen': vv?.requestRender(); return true;
       case 'st': case 'style': { const dt = drawRef.current; if (dt) askTextHeight(dt, setCmdText); return true; }
+      case 'pr': case 'props': case 'properties': case 'ch': case 'mo': openProps(); return true;
+      case 'plot': case 'print': case 'pdf': setPanel('plot'); return true;
+      case 'd': case 'dimstyle': case 'ddim': case 'dst': setPanel('dimstyle'); return true;
       default: return false;
     }
+  }
+
+  /** Mở bảng thuộc tính: máy tính là bảng nổi bên phải, điện thoại là bảng trượt. */
+  function openProps() {
+    if (cadRef.current) setPropsOpen((o) => !o);
+    else setPanel('props');
+  }
+
+  /** Vùng in theo lựa chọn (toạ độ bản vẽ). */
+  function plotArea(kind: PlotState['area']): Bounds | null {
+    const vv = viewerRef.current;
+    if (!vv) return null;
+    if (kind === 'window' && plot.window) return plot.window;
+    if (kind === 'view') {
+      const top = vv.insets.top, bottom = vv.insets.bottom, left = vv.insets.left ?? 0;
+      const [x0, y1] = vv.toWorld(left, top), [x1, y0] = vv.toWorld(vv.W, vv.H - bottom);
+      return { minX: x0, minY: y0, maxX: x1, maxY: y1 };
+    }
+    return vv.extents();
+  }
+
+  function pickPlotWindow() {
+    const vv = viewerRef.current, dt = drawRef.current;
+    if (!vv || !dt) return;
+    if (vv.spaceIdx !== 0) { showToast('Chọn khung chỉ dùng được trong Model. Ở Layout hãy in “Toàn bộ bản vẽ”.', 5000); return; }
+    if (vv.tool !== dt) enterDraw(true);
+    if (vv.tool !== dt) return;
+    setPanel(null);
+    setCmdText('');
+    dt.pickWindow((r) => {
+      setPlot((p) => ({ ...p, area: 'window', window: r }));
+      setPanel('plot');
+    });
+  }
+
+  async function doPlot(o: PlotOptions) {
+    const vv = viewerRef.current;
+    if (!vv) return;
+    setPlotBusy(true);
+    await new Promise((r) => setTimeout(r, 50));
+    try {
+      const { blob, layout } = await plotPdf(vv, o);
+      const n = layout.ratio >= 10 ? Math.round(layout.ratio) : +layout.ratio.toPrecision(3);
+      setPanel(null);
+      await shareFile(blob, `${baseName()}-${o.paper}-ti-le-1-${n}.pdf`, `Đã lưu file PDF khổ ${o.paper}, tỉ lệ 1:${n} vào thư mục Tải về.`);
+    } catch (e) {
+      showToast('Không tạo được PDF: ' + (e as Error).message, 6000);
+    } finally {
+      setPlotBusy(false);
+    }
+  }
+
+  /** Áp kiểu kích thước hiện tại cho mọi kích thước đã vẽ. */
+  function applyDimStyleAll() {
+    const sk = sketchRef.current;
+    if (!sk) return;
+    const st = sk.dim;
+    const ids = sk.ents.filter((e) => e.shape.t === 'dim').map((e) => e.id);
+    sk.replace(ids, (e) => (e.shape.t === 'dim'
+      ? [{ ...e.shape, h: sk.textH, ar: st.ar || undefined, pr: st.pr >= 0 ? st.pr : undefined, lf: st.lf !== 1 ? st.lf : undefined }]
+      : null));
+    showToast(`Đã áp kiểu cho ${ids.length} kích thước.`);
   }
 
   /** Nút lệnh trên ribbon. */
@@ -727,6 +814,12 @@ export function App() {
       // chế độ vẽ: phím chữ/số đi vào dòng lệnh như AutoCAD
       if (e.key === 'Escape') { e.preventDefault(); backRef.current(); return; }
       if (e.key === 'F8') { e.preventDefault(); dt.ortho = !dt.ortho; showToast(dt.ortho ? 'Ortho: bật' : 'Ortho: tắt', 1200); bump(0); return; }
+      if (e.key === 'F10') { e.preventDefault(); dt.polar = !dt.polar; showToast(dt.polar ? `Polar tracking: bật (${dt.polarStep}°)` : 'Polar tracking: tắt', 1200); bump(0); return; }
+      if (ctrl && k === 'c' && !cmdText) { e.preventDefault(); dt.copyClip(); return; }
+      if (ctrl && k === 'x' && !cmdText) { e.preventDefault(); dt.copyClip(true); return; }
+      if (ctrl && k === 'v' && !cmdText) { e.preventDefault(); log('Command: PASTECLIP'); dt.start('paste'); return; }
+      if (ctrl && k === '1') { e.preventDefault(); openProps(); return; }
+      if (ctrl && k === 'p') { e.preventDefault(); setPanel('plot'); return; }
       if (e.key === 'F3') {
         e.preventDefault();
         updateSettings({ snapOn: !settings.snapOn });
@@ -794,10 +887,12 @@ export function App() {
     setLayer: (name) => {
       if (!sketch || !draw) return;
       sketch.curLayer = name;
-      if (draw.sel.size) sketch.setLayer([...draw.sel], name);
+      if (draw.selCount) draw.applyProps({ layer: name });
       else sketch.touch();
       bump(0);
     },
+    props: openProps,
+    copy: (cut) => draw?.copyClip(!!cut),
   };
 
   return (
@@ -822,7 +917,13 @@ export function App() {
         <>
           {cad && draw && (
             <CadTop tool={draw} drawing={drawing} mode={mode} drawMode={drawMode} dark={settings.dark}
-              results={tool?.results.length ?? 0} a={cadActions} />
+              results={tool?.results.length ?? 0} propsOpen={propsOpen} a={cadActions} />
+          )}
+          {cad && draw && drawMode && propsOpen && (
+            <aside class="cad-props">
+              <div class="cp-head"><b>Properties</b><button class="icon-btn small" onClick={() => setPropsOpen(false)} aria-label="Đóng" title="Đóng (Ctrl+1)"><IconClose /></button></div>
+              <PropsPanel tool={draw} drawing={drawing} dark={settings.dark} onNewLayer={() => setPanel('newlayer')} onChange={() => { v.requestRender(); bump(0); }} />
+            </aside>
           )}
           {cad && draw && (
             <CadBottomLive tool={draw} viewer={v} drawing={drawing} drawMode={drawMode} mode={mode} snapOn={settings.snapOn}
@@ -830,6 +931,7 @@ export function App() {
               onSpace={switchSpace}
               onSnap={() => updateSettings({ snapOn: !settings.snapOn })}
               onOrtho={() => { draw.ortho = !draw.ortho; bump(0); }}
+              onPolar={() => { draw.polar = !draw.polar || draw.ortho; if (draw.polar) draw.ortho = false; bump(0); }}
               onChange={() => { v.requestRender(); bump(0); }} />
           )}
 
@@ -859,6 +961,7 @@ export function App() {
               onSnap={() => updateSettings({ snapOn: !settings.snapOn })}
               onExit={exitDraw} onExport={() => setPanel('export')} onNewLayer={() => setPanel('newlayer')}
               onChange={() => { v.requestRender(); bump(0); }}
+              onProps={() => setPanel('props')} onPlot={() => setPanel('plot')} onDimStyle={() => setPanel('dimstyle')}
             />
           )}
 
@@ -952,11 +1055,11 @@ export function App() {
               <>
                 <button class="row-btn" onClick={() => exportDxf(false)}>
                   <span class="rb-icon"><IconPen /></span>
-                  <span><b>DXF – chỉ nét vẽ thêm</b><small>{sketch.ents.length} đối tượng bạn đã vẽ. File nhẹ, đúng toạ độ bản vẽ gốc.</small></span>
+                  <span><b>DXF – chỉ phần bạn vẽ / sửa</b><small>{sketch.ents.length} đối tượng bạn đã vẽ thêm hoặc đã sửa. File nhẹ, đúng toạ độ bản vẽ gốc.</small></span>
                 </button>
                 <button class="row-btn" onClick={() => exportDxf(true)}>
                   <span class="rb-icon"><IconFile /></span>
-                  <span><b>DXF – cả bản vẽ</b><small>Bản vẽ gốc (dạng nét rời, không còn block và vùng tô đặc) kèm nét vẽ thêm.</small></span>
+                  <span><b>DXF – cả bản vẽ (khuyên dùng)</b><small>Bản vẽ gốc sau khi đã xoá / sửa, kèm nét vẽ thêm. Block được phá thành nét rời; đường tròn, cung, chữ, vùng tô vẫn giữ.</small></span>
                 </button>
               </>
             ) : (
@@ -965,14 +1068,18 @@ export function App() {
                 <span><b>File DXF</b><small>{sketch.ents.length} đối tượng. Mở được bằng AutoCAD và mọi phần mềm CAD.</small></span>
               </button>
             )}
+            <button class="row-btn" onClick={() => setPanel('plot')}>
+              <span class="rb-icon"><IconFile /></span>
+              <span><b>PDF đúng tỉ lệ</b><small>Chọn khổ giấy A4–A0, vùng in và tỉ lệ 1:N để in.</small></span>
+            </button>
             <button class="row-btn" onClick={shareImage}>
               <span class="rb-icon"><IconCamera /></span>
               <span><b>Ảnh PNG</b><small>Chụp khung nhìn hiện tại để gửi qua Zalo.</small></span>
             </button>
           </div>
           <p class="muted small">
-            Nét vẽ thêm được lưu tự động trên máy này. Mở lại file DXF đã xuất bằng PiCAD vẫn sửa tiếp được các nét đã vẽ.
-            Kích thước được xuất thành nét và chữ.
+            Mọi thay đổi được lưu tự động trên máy này. Mở lại file DXF đã xuất bằng PiCAD vẫn sửa tiếp được.
+            Kích thước được xuất thành nét và chữ. PiCAD chưa ghi được file DWG — hãy mở file DXF bằng AutoCAD rồi “Save As” sang DWG nếu cần.
           </p>
         </Sheet>
       )}
@@ -984,10 +1091,28 @@ export function App() {
             draw.view.ensureLayer(name, c);
             sketch.layers.push({ name, color: c });
             sketch.curLayer = name;
-            if (draw.sel.size) sketch.setLayer([...draw.sel], name);
+            if (draw.selCount) draw.applyProps({ layer: name });
             else sketch.touch();
             setPanel(null);
           }} />
+        </Sheet>
+      )}
+
+      {panel === 'props' && drawing && draw && v && (
+        <Sheet title="Thuộc tính" onClose={() => setPanel(null)}>
+          <PropsPanel tool={draw} drawing={drawing} dark={settings.dark} onNewLayer={() => setPanel('newlayer')} onChange={() => { v.requestRender(); bump(0); }} />
+        </Sheet>
+      )}
+
+      {panel === 'dimstyle' && drawing && draw && v && (
+        <Sheet title="Kiểu kích thước" onClose={() => setPanel(null)}>
+          <DimStylePanel tool={draw} onChange={() => { v.requestRender(); bump(0); }} onApplyAll={applyDimStyleAll} />
+        </Sheet>
+      )}
+
+      {panel === 'plot' && drawing && v && (
+        <Sheet title="In ra PDF đúng tỉ lệ" onClose={() => setPanel(null)}>
+          <PlotPanel state={plot} set={setPlot} areaOf={plotArea} busy={plotBusy} onPickWindow={pickPlotWindow} onPlot={doPlot} />
         </Sheet>
       )}
 
@@ -1624,13 +1749,13 @@ function Guide(p: { fine: boolean; draw?: boolean; onDone: () => void }) {
   const steps: { icon: JSX.Element; title: string; body: JSX.Element }[] = p.draw ? (p.fine ? [
     { icon: <IconPen />, title: 'Vẽ bằng lệnh', body: <>Bấm nút lệnh hoặc <b>gõ tên lệnh</b> như AutoCAD: <kbd>L</kbd> <kbd>PL</kbd> <kbd>REC</kbd> <kbd>C</kbd> <kbd>A</kbd> <kbd>T</kbd> <kbd>DLI</kbd> rồi <kbd>Enter</kbd>. Nhấp chuột để đặt điểm, <b>chuột phải</b>/<kbd>Enter</kbd> để kết thúc.</> },
     { icon: <IconDist />, title: 'Nhập kích thước chính xác', body: <>Đưa chuột theo hướng cần vẽ rồi gõ <b>độ dài</b>, ví dụ <kbd>5000</kbd>. Hoặc gõ <kbd>3000,2000</kbd> (tương đối), <kbd>#x,y</kbd> (tuyệt đối), <kbd>5000&lt;45</kbd> (độ dài và góc). <kbd>F8</kbd> bật Ortho.</> },
-    { icon: <IconCursor />, title: 'Chọn và sửa', body: <>Nhấp vào nét đã vẽ để chọn, nhấp chỗ trống rồi nhấp lần nữa để <b>chọn bằng khung</b>. Lệnh sửa: <kbd>M</kbd> <kbd>CO</kbd> <kbd>RO</kbd> <kbd>MI</kbd> <kbd>SC</kbd> <kbd>O</kbd> <kbd>TR</kbd> <kbd>EX</kbd> <kbd>X</kbd>, <kbd>Delete</kbd> để xoá, <kbd>Ctrl+Z</kbd> hoàn tác.</> },
-    { icon: <IconDownload />, title: 'Lưu và xuất file', body: <>Nét vẽ được <b>lưu tự động</b> trên máy. Bấm <b>Xuất</b> để tạo file <b>DXF</b> mở bằng AutoCAD. Bản vẽ gốc không bị thay đổi: bạn vẽ thêm lên trên, bắt điểm vào bản vẽ gốc.</> },
+    { icon: <IconCursor />, title: 'Chọn và sửa', body: <>Nhấp vào bất kỳ nét nào – <b>kể cả nét của bản vẽ có sẵn</b> – để chọn; nhấp chỗ trống rồi nhấp lần nữa để <b>chọn bằng khung</b>. Kéo <b>ô vuông xanh</b> để chỉnh hình, <b>nhấp đúp vào chữ</b> để sửa. Lệnh sửa: <kbd>M</kbd> <kbd>CO</kbd> <kbd>RO</kbd> <kbd>S</kbd> <kbd>AR</kbd> <kbd>O</kbd> <kbd>TR</kbd> <kbd>EX</kbd> <kbd>X</kbd>, <kbd>Delete</kbd> xoá, <kbd>Ctrl+Z</kbd> hoàn tác, <kbd>Ctrl+1</kbd> bảng thuộc tính.</> },
+    { icon: <IconDownload />, title: 'Lưu và xuất file', body: <>Mọi thay đổi được <b>lưu tự động</b> trên máy. Bấm <b>Lưu</b> để xuất file <b>DXF</b> (cả bản vẽ đã sửa) mở bằng AutoCAD, hoặc <kbd>Ctrl+P</kbd> để <b>in PDF đúng tỉ lệ</b>. File gốc trên máy bạn không bị ghi đè.</> },
   ] : [
     { icon: <IconPen />, title: 'Vẽ trên điện thoại', body: <>Chọn lệnh (Đường thẳng, Chữ nhật, Đường tròn…), <b>chạm</b> gần vị trí cần vẽ, kéo <b>nút tròn</b> để chỉnh — PiCAD tự bắt điểm — rồi bấm <b>Đặt điểm</b>.</> },
     { icon: <IconDist />, title: 'Nhập kích thước chính xác', body: <>Sau điểm đầu, chạm để chỉ hướng rồi nhập <b>độ dài</b> vào ô, ví dụ <b>5000</b>, bấm <b>OK</b>. Bật <b>Ortho</b> để chỉ vẽ ngang/đứng. Nhập <b>3000,2000</b> để đi theo X, Y.</> },
-    { icon: <IconCursor />, title: 'Chọn và sửa', body: <>Chạm vào nét đã vẽ để chọn, hoặc bật <b>Chọn vùng</b> rồi kéo khung. Thẻ <b>Sửa</b> có Di chuyển, Sao chép, Xoay, Đối xứng, Song song, Cắt, Kéo dài, Xoá. Nút ↶ để hoàn tác.</> },
-    { icon: <IconDownload />, title: 'Lưu và xuất file', body: <>Nét vẽ được <b>lưu tự động</b> trên máy. Bấm nút <b>tải xuống</b> để xuất file <b>DXF</b> gửi qua Zalo, mở được bằng AutoCAD. Bản vẽ gốc không bị thay đổi.</> },
+    { icon: <IconCursor />, title: 'Chọn và sửa', body: <>Chạm vào bất kỳ nét nào – <b>kể cả nét của bản vẽ có sẵn</b> – để chọn, hoặc bật <b>Chọn vùng</b> rồi kéo khung. Thẻ <b>Sửa</b> (vuốt ngang để xem hết) có Di chuyển, Sao chép, Xoay, Kéo giãn, Cắt, Mảng, <b>Sửa chữ</b>, Thuộc tính, Xoá. Nút ↶ để hoàn tác.</> },
+    { icon: <IconDownload />, title: 'Lưu và xuất file', body: <>Mọi thay đổi được <b>lưu tự động</b> trên máy. Bấm nút <b>tải xuống</b> để xuất file <b>DXF</b> gửi qua Zalo (mở được bằng AutoCAD), hoặc <b>In PDF</b> đúng tỉ lệ ở thẻ Vẽ. File gốc không bị ghi đè.</> },
   ]) : p.fine ? [
     { icon: <IconFit />, title: 'Xem bản vẽ', body: <>Lăn chuột để <b>phóng to/thu nhỏ</b>, kéo chuột để <b>di chuyển</b>. Nhấp đúp hoặc phím <kbd>F</kbd> để xem toàn bộ.</> },
     { icon: <IconDist />, title: 'Đo bằng chuột', body: <>Bấm <b>Đo</b> (phím <kbd>D</kbd>), rồi <b>nhấp</b> vào hai điểm. PiCAD tự bắt điểm mút, giao điểm, tâm… như CAD.</> },
@@ -1738,7 +1863,15 @@ function About(p: { onClose: () => void; onShareApp: () => void; onGuide: () => 
           {!NATIVE && <button class="btn small" onClick={p.onShareApp}><IconSend /> Gửi cho bạn bè</button>}
         </div>
         <div class="news">
-          <h4>Có gì mới ở bản Pro 2.1</h4>
+          <h4>Có gì mới ở bản Pro 3.0</h4>
+          <ul>
+            <li><b>Sửa được bản vẽ có sẵn</b>: chọn, xoá, di chuyển, sao chép, xoay, cắt, kéo dài, tạo song song ngay trên nét của file DWG/DXF; nhấp đúp để sửa chữ; block di chuyển / sao chép / phá khối được.</li>
+            <li><b>Grip</b> (ô vuông xanh) để kéo chỉnh hình, <b>bảng thuộc tính</b> (layer, màu, kiểu nét, toạ độ), kiểu nét đứt / tâm / chấm.</li>
+            <li>Lệnh mới: <b>STRETCH, ARRAY, HATCH, MATCHPROP</b>; kích thước <b>bán kính, đường kính, góc, nối tiếp</b>; <b>LEADER</b>; kiểu kích thước.</li>
+            <li><b>In PDF đúng tỉ lệ</b>: khổ A4–A0, 1:N, in toàn bộ / khung nhìn / khung tự chọn.</li>
+            <li><b>Chép – dán giữa các bản vẽ</b>, polar tracking (F10). Xuất DXF cả bản vẽ đã sửa.</li>
+          </ul>
+          <h4>Bản Pro 2.1</h4>
           <ul>
             <li><b>Giao diện máy tính kiểu AutoCAD</b>: ribbon Draw / Modify / Layers / Annotation / Utilities, cửa sổ dòng lệnh, tab Model / Layout, thanh trạng thái ORTHO – OSNAP, con trỏ chữ thập.</li>
             <li>Thêm lệnh <b>POLYGON</b> (POL) và <b>FILLET</b> (F); gõ Z, LA, DI, AA, SAVE, NEW, OPEN ngay ở dòng lệnh.</li>

@@ -12,16 +12,20 @@ import type { Mode } from '../tools/measure';
 import { CMDS, parseNum, type Cmd, type DrawTool } from '../sketch/tool';
 import { CMD_ICON, NEW_LAYER } from './DrawBar';
 import {
-  IconAngle, IconArea, IconCamera, IconCursor, IconDist, IconDownload, IconFit, IconHelp, IconHome, IconInfo, IconKeyboard,
-  IconLayers, IconNew, IconOpen, IconPath, IconRadius, IconRedo, IconSave, IconSearch, IconSettings, IconText, IconUndo,
-  IconZoomIn, IconZoomOut,
+  IconAngle, IconArea, IconCamera, IconCopy, IconCursor, IconCut, IconDimStyle, IconDist, IconDownload, IconFit, IconHelp, IconHome,
+  IconInfo, IconKeyboard, IconLayers, IconNew, IconOpen, IconPath, IconPrint, IconProps, IconRadius, IconRedo, IconSave, IconSearch,
+  IconSettings, IconText, IconUndo, IconZoomIn, IconZoomOut,
 } from './icons';
+import { LINETYPE_NAME } from '../sketch/render';
+import { STD_COLORS } from './PropsPanel';
 
 /** Tên nút trên ribbon (giữ tên lệnh tiếng Anh quen thuộc với người dùng CAD). */
 const RB_NAME: Record<Cmd, string> = {
   line: 'Line', pline: 'Polyline', rect: 'Rectangle', polygon: 'Polygon', circle: 'Circle', arc: 'Arc', text: 'Text',
   dimlin: 'Linear', dimali: 'Aligned', move: 'Move', copy: 'Copy', rotate: 'Rotate', mirror: 'Mirror', scale: 'Scale',
   offset: 'Offset', trim: 'Trim', extend: 'Extend', fillet: 'Fillet', explode: 'Explode', erase: 'Erase',
+  stretch: 'Stretch', array: 'Array', hatch: 'Hatch', matchprop: 'Match', dimrad: 'Radius', dimdia: 'Diameter', dimang: 'Angular',
+  dimcont: 'Continue', leader: 'Leader', paste: 'Paste', grip: 'Grip', window: 'Window', ed: 'Edit text',
 };
 
 export type CadTab = 'home' | 'annotate' | 'view' | 'output';
@@ -38,7 +42,10 @@ export interface CadActions {
   redo(): void;
   zoom(f: number): void;
   zoomExtents(): void;
-  panel(p: 'layers' | 'search' | 'settings' | 'shortcuts' | 'about' | 'results' | 'export' | 'newlayer'): void;
+  panel(p: 'layers' | 'search' | 'settings' | 'shortcuts' | 'about' | 'results' | 'export' | 'newlayer' | 'dimstyle' | 'plot'): void;
+  /** Bật / tắt bảng thuộc tính. */
+  props(): void;
+  copy(cut?: boolean): void;
   guide(): void;
   capture(): void;
   theme(): void;
@@ -70,7 +77,7 @@ function Panel(p: { name: string; children: ComponentChildren }) {
 }
 
 export function CadTop(p: {
-  tool: DrawTool; drawing: Drawing; mode: Mode; drawMode: boolean; dark: boolean; results: number; a: CadActions;
+  tool: DrawTool; drawing: Drawing; mode: Mode; drawMode: boolean; dark: boolean; results: number; propsOpen: boolean; a: CadActions;
 }) {
   const [tab, setTab] = useState<CadTab>('home');
   const t = p.tool, sk = t.sk, a = p.a;
@@ -99,6 +106,42 @@ export function CadTop(p: {
       }}>
         {layers.map((n) => <option value={n}>{n}</option>)}
         <option value={NEW_LAYER}>＋ Layer mới…</option>
+      </select>
+    </label>
+  );
+  // màu và kiểu nét: của đối tượng đang chọn, hoặc cho nét vẽ mới
+  const selE = t.selCount ? t.selEnts(200) : [];
+  const colKey = (c: number | undefined) => (c === undefined ? 'bylayer' : String(c));
+  const colNow = selE.length ? (selE.every((e) => e.color === selE[0].color) ? colKey(selE[0].color) : '') : colKey(sk.curColor);
+  const ltNow = selE.length ? (selE.every((e) => (e.lt ?? '') === (selE[0].lt ?? '')) ? selE[0].lt ?? '' : '*') : sk.curLt;
+  const colorSel = (
+    <label class="rb-layer" title="Màu (của đối tượng đang chọn, hoặc cho nét vẽ mới)">
+      <i class="swatch" style={{ background: colNow && colNow !== 'bylayer' ? cssColor(Number(colNow), p.dark) : cur ? cssColor(cur.color, p.dark) : '#fff' }} />
+      <select value={colNow} onChange={(e) => {
+        const el = e.target as HTMLSelectElement;
+        if (!el.value) return;
+        const c = el.value === 'bylayer' ? undefined : Number(el.value);
+        if (t.selCount) t.applyProps({ color: c }); else { sk.curColor = c; sk.touch(); }
+        el.blur();
+      }}>
+        {colNow === '' && <option value="">*Nhiều màu*</option>}
+        <option value="bylayer">ByLayer</option>
+        {STD_COLORS.map(([c, n]) => <option value={String(c)}>{n}</option>)}
+        {colNow && colNow !== 'bylayer' && !STD_COLORS.some(([c]) => String(c) === colNow) && <option value={colNow}>Màu riêng</option>}
+      </select>
+    </label>
+  );
+  const ltSel = (
+    <label class="rb-layer" title="Kiểu nét (của đối tượng đang chọn, hoặc cho nét vẽ mới)">
+      <span class="rb-lt">┄</span>
+      <select value={ltNow} onChange={(e) => {
+        const el = e.target as HTMLSelectElement;
+        if (el.value === '*') return;
+        if (t.selCount) t.applyProps({ lt: el.value || undefined }); else { sk.curLt = el.value; sk.touch(); }
+        el.blur();
+      }}>
+        {ltNow === '*' && <option value="*">*Nhiều kiểu*</option>}
+        {Object.entries(LINETYPE_NAME).map(([k, n]) => <option value={k}>{n.split(' ')[0]}</option>)}
       </select>
     </label>
   );
@@ -137,41 +180,50 @@ export function CadTop(p: {
             <Panel name="Draw">
               {cmdBtn('line', true)}
               {cmdBtn('pline', true)}
-              <div class="rb-col">{cmdBtn('circle')}{cmdBtn('arc')}{cmdBtn('rect')}</div>
-              <div class="rb-col">{cmdBtn('polygon')}{cmdBtn('text')}</div>
+              <div class="rb-col k3">{cmdBtn('circle')}{cmdBtn('arc')}{cmdBtn('rect')}</div>
+              <div class="rb-col k3">{cmdBtn('polygon')}{cmdBtn('hatch')}</div>
             </Panel>
             <Panel name="Modify">
-              <div class="rb-col">{cmdBtn('move')}{cmdBtn('copy')}{cmdBtn('erase')}</div>
-              <div class="rb-col">{cmdBtn('rotate')}{cmdBtn('mirror')}{cmdBtn('scale')}</div>
-              <div class="rb-col">{cmdBtn('trim')}{cmdBtn('extend')}{cmdBtn('fillet')}</div>
-              <div class="rb-col">{cmdBtn('offset')}{cmdBtn('explode')}</div>
-            </Panel>
-            <Panel name="Layers">
-              <Big icon={<IconLayers />} label="Layer" title="Bảng layer – bật/tắt layer (LA)" onClick={() => a.panel('layers')} />
-              <div class="rb-col wide">{layerSel}{textH}</div>
+              <div class="rb-col k2">{cmdBtn('move')}{cmdBtn('copy')}{cmdBtn('stretch')}</div>
+              <div class="rb-col k2">{cmdBtn('rotate')}{cmdBtn('mirror')}{cmdBtn('scale')}</div>
+              <div class="rb-col k2">{cmdBtn('trim')}{cmdBtn('extend')}{cmdBtn('fillet')}</div>
+              <div class="rb-col k2">{cmdBtn('offset')}{cmdBtn('array')}{cmdBtn('explode')}</div>
+              <div class="rb-col k2">{cmdBtn('erase')}</div>
             </Panel>
             <Panel name="Annotation">
               {cmdBtn('text', true)}
-              <div class="rb-col">{cmdBtn('dimlin')}{cmdBtn('dimali')}</div>
+              <div class="rb-col k3">{cmdBtn('dimlin')}{cmdBtn('dimali')}{cmdBtn('dimcont')}</div>
+              <div class="rb-col k3">{cmdBtn('dimrad')}{cmdBtn('dimang')}{cmdBtn('leader')}</div>
+            </Panel>
+            <Panel name="Layers">
+              <Big icon={<IconLayers />} label="Layer" title="Bảng layer – bật/tắt layer (LA)" onClick={() => a.panel('layers')} />
+              <div class="rb-col wide">{layerSel}{colorSel}{ltSel}</div>
+            </Panel>
+            <Panel name="Properties">
+              <div class="rb-col k3">
+                <Small icon={<IconProps />} label="Properties" title="Bảng thuộc tính – layer, màu, kiểu nét, toạ độ, kích thước (PR, Ctrl+1)" on={p.propsOpen} onClick={a.props} />
+                {cmdBtn('matchprop')}
+              </div>
+            </Panel>
+            <Panel name="Clipboard">
+              <div class="rb-col k1">
+                {cmdBtn('paste')}
+                <Small icon={<IconCopy />} label="Copy" title="COPYCLIP (Ctrl+C) – chép đối tượng đang chọn, dán được sang bản vẽ khác" onClick={() => a.copy()} />
+                <Small icon={<IconCut />} label="Cut" title="CUTCLIP (Ctrl+X) – cắt đối tượng đang chọn" onClick={() => a.copy(true)} />
+              </div>
             </Panel>
             <Panel name="Utilities">
               <Big icon={<IconDist />} label="Measure" title="Đo khoảng cách (DI)" on={!p.drawMode && p.mode === 'dist'} onClick={() => a.measure('dist')} />
-              <div class="rb-col">
+              <div class="rb-col k1">
                 {meas('path', IconPath, 'Đo tuyến', 'Đo chiều dài nhiều đoạn')}
                 {meas('area', IconArea, 'Diện tích', 'Đo diện tích, chu vi (AA)')}
                 {meas('angle', IconAngle, 'Góc', 'Đo góc')}
               </div>
-              <div class="rb-col">
+              <div class="rb-col k1">
                 {meas('radius', IconRadius, 'Bán kính', 'Đo bán kính, đường kính')}
                 <Small icon={<IconCursor />} label="Thông tin" title="Nhấp vào đối tượng của bản vẽ gốc để xem thông tin (LIST)"
                   on={!p.drawMode && p.mode === 'inspect'} onClick={a.inspect} />
-              </div>
-            </Panel>
-            <Panel name="View">
-              <Big icon={<IconFit />} label="Extents" title="Xem toàn bộ bản vẽ (Z → E)" onClick={a.zoomExtents} />
-              <div class="rb-col">
-                <Small icon={<IconZoomIn />} label="Zoom in" title="Phóng to" onClick={() => a.zoom(1.4)} />
-                <Small icon={<IconZoomOut />} label="Zoom out" title="Thu nhỏ" onClick={() => a.zoom(1 / 1.4)} />
+                <Small icon={<IconFit />} label="Extents" title="Xem toàn bộ bản vẽ (Z → E, hoặc nhấp đúp nút giữa)" onClick={a.zoomExtents} />
               </div>
             </Panel>
           </>
@@ -180,14 +232,24 @@ export function CadTop(p: {
           <>
             <Panel name="Text">
               {cmdBtn('text', true)}
+              {cmdBtn('ed', true)}
               <div class="rb-col wide">{textH}</div>
             </Panel>
             <Panel name="Dimensions">
               {cmdBtn('dimlin', true)}
               {cmdBtn('dimali', true)}
+              <div class="rb-col">{cmdBtn('dimcont')}{cmdBtn('dimrad')}{cmdBtn('dimdia')}</div>
+              <div class="rb-col">{cmdBtn('dimang')}</div>
+              <Big icon={<IconDimStyle />} label="Dim Style" title="Kiểu kích thước: đầu mũi, số lẻ, hệ số (D, DIMSTYLE)" onClick={() => a.panel('dimstyle')} />
+            </Panel>
+            <Panel name="Leaders">
+              {cmdBtn('leader', true)}
+            </Panel>
+            <Panel name="Hatch">
+              {cmdBtn('hatch', true)}
             </Panel>
             <Panel name="Layers">
-              <div class="rb-col wide">{layerSel}</div>
+              <div class="rb-col wide">{layerSel}{colorSel}{ltSel}</div>
             </Panel>
           </>
         )}
@@ -210,6 +272,9 @@ export function CadTop(p: {
         )}
         {tab === 'output' && (
           <>
+            <Panel name="Plot">
+              <Big icon={<IconPrint />} label="Plot PDF" title="In ra PDF đúng tỉ lệ: khổ giấy, vùng in, tỉ lệ 1:N (PLOT, Ctrl+P)" onClick={() => a.panel('plot')} />
+            </Panel>
             <Panel name="Export">
               <Big icon={<IconSave />} label="DXF" title="Xuất file DXF (mở được bằng AutoCAD)" onClick={a.save} />
               <Big icon={<IconCamera />} label="Ảnh PNG" title="Chụp khung nhìn hiện tại" onClick={a.capture} />
@@ -227,13 +292,13 @@ export function CadTop(p: {
 export function CadBottom(p: {
   tool: DrawTool; viewer: Viewer; drawing: Drawing; drawMode: boolean; mode: Mode; snapOn: boolean; unitLabel: string;
   text: string; setText: (s: string) => void; onSubmit: () => void; log: string[]; hover: [number, number] | null;
-  onSpace: (i: number) => void; onSnap: () => void; onOrtho: () => void; onChange: () => void;
+  onSpace: (i: number) => void; onSnap: () => void; onOrtho: () => void; onPolar: () => void; onChange: () => void;
 }) {
   const t = p.tool, v = p.viewer;
   const inputRef = useRef<HTMLInputElement>(null);
   const histRef = useRef<HTMLDivElement>(null);
   const stage = t.stage;
-  const focusKey = !p.drawMode ? '' : t.ask ? 'ask' : stage === 'txt' || stage === 'val' ? t.cmd + stage : '';
+  const focusKey = !p.drawMode ? '' : t.ask ? 'ask' + t.ask.prompt : stage === 'txt' || stage === 'val' ? t.cmd + stage : '';
   useEffect(() => {
     if (focusKey) { inputRef.current?.focus(); inputRef.current?.select(); }
   }, [focusKey]);
@@ -247,7 +312,7 @@ export function CadBottom(p: {
     ? (paper ? 'Layout chỉ để xem và đo. Chọn tab Model để vẽ.' : p.mode === 'inspect' ? 'Nhấp vào đối tượng để xem thông tin. Esc để quay lại vẽ.' : 'Đang đo. Esc để quay lại vẽ.')
     : t.ask ? t.ask.prompt
       : info ? `${info.name}  ${t.prompt}`
-        : t.sel.size ? `Command: (đã chọn ${t.sel.size} đối tượng)` : 'Command:';
+        : t.selCount ? `Command: (đã chọn ${t.selCount} đối tượng)` : 'Command:';
   const opts = p.drawMode ? t.options : [];
   const h = p.hover;
   const num = (x: number) => x.toFixed(Math.abs(x) >= 1000 ? 2 : 4);
@@ -272,7 +337,7 @@ export function CadBottom(p: {
             ]:</span>
         )}
         <input ref={inputRef} class="cmd-input" value={p.text} disabled={!p.drawMode}
-          placeholder={p.drawMode && !t.cmd && !t.ask ? 'Type a command – gõ lệnh: L, PL, C, REC, M, CO, TR, O, F…' : ''}
+          placeholder={p.drawMode && !t.cmd && !t.ask ? 'Type a command – gõ lệnh: L, PL, C, REC, H, M, CO, S, AR, TR, O, F, DLI, LE, PR, PLOT…' : ''}
           autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck={false}
           onInput={(e) => p.setText((e.target as HTMLInputElement).value)} />
       </form>
@@ -288,9 +353,14 @@ export function CadBottom(p: {
         <span class="cad-coords">{h ? `${num(h[0])}, ${num(h[1])}, 0.0000` : ''}</span>
         <span class="cad-chip">{paper ? 'PAPER' : 'MODEL'}</span>
         <button class={'cad-toggle' + (t.ortho ? ' on' : '')} onClick={p.onOrtho} title="Ortho – chỉ vẽ ngang/đứng (F8)">ORTHO</button>
+        <button class={'cad-toggle' + (t.polar && !t.ortho ? ' on' : '')} onClick={p.onPolar} title="Polar tracking – bám theo các góc chẵn khi vẽ (F10)">POLAR</button>
+        <select class="cad-polar" value={String(t.polarStep)} title="Bước góc của Polar tracking"
+          onChange={(e) => { t.polarStep = Number((e.target as HTMLSelectElement).value); t.polar = true; (e.target as HTMLSelectElement).blur(); p.onChange(); }}>
+          {[90, 45, 30, 15].map((n) => <option value={String(n)}>{n}°</option>)}
+        </select>
         <button class={'cad-toggle' + (p.snapOn ? ' on' : '')} onClick={p.onSnap} title="Bắt điểm (F3)">OSNAP</button>
         <span class="cad-chip" title="Đơn vị bản vẽ">{p.unitLabel}</span>
-        <span class="cad-chip" title="Số nét bạn đã vẽ thêm">{t.sk.ents.length} đối tượng</span>
+        <span class="cad-chip" title="Số đối tượng bạn đã vẽ thêm hoặc đã sửa">{t.sk.ents.length} đối tượng</span>
       </div>
     </footer>
   );

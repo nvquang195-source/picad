@@ -2,7 +2,7 @@
 
 **Xem bản vẽ DWG/DXF, đo khoảng cách, diện tích, góc và vẽ thêm bằng lệnh như AutoCAD — trên iPhone, Samsung/Android và máy tính.**
 
-Tác giả: **Nguyễn Văn Quang** · Phiên bản 2.1.0
+Tác giả: **Nguyễn Văn Quang** · Phiên bản 3.0.0
 
 PiCAD là ứng dụng web cài được như app (PWA). Mở một lần, cài lên màn hình chính, sau đó dùng được cả khi không có mạng. File bản vẽ được đọc ngay trên máy và **không gửi lên đâu cả**.
 
@@ -12,11 +12,48 @@ PiCAD là ứng dụng web cài được như app (PWA). Mở một lần, cài 
 
 ---
 
+## Có gì mới ở bản Pro 3.0 — sửa bản vẽ có sẵn, hatch, in PDF đúng tỉ lệ
+
+**Sửa trực tiếp bản vẽ DWG/DXF đã mở**
+
+- Nhấp / chạm vào bất kỳ nét nào của bản vẽ gốc để chọn; chọn bằng khung; `Ctrl+A`.
+- `E`/Delete xoá, `M` di chuyển, `CO` sao chép, `RO` xoay, `MI`, `SC`, `O` song song, `TR` cắt, `EX` kéo dài, `F` bo góc — làm được trên cả nét có sẵn.
+- **Nhấp đúp vào chữ** (hoặc lệnh `ED`) để sửa nội dung chữ, ghi đè số kích thước.
+- **Block** là một khối: di chuyển, sao chép, xoay, xoá; `X` để phá khối rồi sửa từng nét.
+- Đổi **layer, màu, kiểu nét** của đối tượng có sẵn (bảng thuộc tính, `MA` chép thuộc tính).
+- Hoàn tác / làm lại cho mọi thao tác; thay đổi lưu tự động, mở lại file là còn nguyên.
+- **Xuất DXF “cả bản vẽ”**: bản vẽ gốc sau khi đã xoá/sửa + nét vẽ thêm, mở và sửa tiếp được trong AutoCAD hoặc PiCAD.
+
+**Công cụ vẽ thêm**
+
+- **Grip**: chọn đối tượng rồi kéo ô vuông xanh để chỉnh đỉnh, tâm, bán kính.
+- **Bảng thuộc tính** (`PR`, `Ctrl+1`): layer, màu, kiểu nét, toạ độ, chiều dài, bán kính, nội dung chữ…
+- **Kiểu nét**: liền, đứt (DASHED), khuất (HIDDEN), tâm (CENTER), chấm (DOT); màu riêng cho từng đối tượng.
+- `S` **STRETCH**, `AR` **ARRAY** (hàng × cột, quanh tâm), `H` **HATCH** (gạch chéo ANSI31, ANSI37, ngang, đứng, tô đặc), `MA` **MATCHPROP**.
+- Kích thước **bán kính** `DRA`, **đường kính** `DDI`, **góc** `DAN`, **nối tiếp** `DCO`; **LEADER** `LE`; **kiểu kích thước** `D` (gạch chéo / mũi tên / chấm, số lẻ, hệ số).
+- **Polar tracking** (F10): bám hướng 90° / 45° / 30° / 15°.
+- **Chép – dán** (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`) giữa các bản vẽ.
+
+**In PDF đúng tỉ lệ** (`PLOT`, `Ctrl+P`)
+
+- Khổ A4, A3, A2, A1, A0, ngang / dọc; tỉ lệ 1:1 … 1:1000, tỉ lệ tự nhập, hoặc vừa khổ giấy.
+- Vùng in: toàn bộ bản vẽ, khung nhìn hiện tại, hoặc khung tự chọn bằng hai điểm.
+- Đen trắng (monochrome) hoặc giữ màu. File PDF có đúng khổ giấy — khi in chọn *Actual size / 100%*.
+
+**Giới hạn hiện tại** (nói rõ để dùng cho đúng việc)
+
+- PiCAD **chưa ghi được file DWG**: lưu ra DXF, cần DWG thì mở DXF bằng AutoCAD rồi *Save As*.
+- Khi xuất DXF, block được phá thành nét rời; polyline có đoạn cong thành đường thẳng + cung; kích thước của bản vẽ gốc thành nét + chữ.
+- HATCH cần vùng kín là một polyline kín / đường tròn (hoặc tự chỉ các đỉnh bằng lựa chọn `V`); chưa tự dò vùng giữa nhiều nét rời, chưa trừ lỗ bên trong.
+- FILLET mới làm với hai đường thẳng. Kích thước bán kính / góc và leader không tự cập nhật khi kéo hình.
+- PDF là ảnh độ phân giải cao (150–300 dpi tuỳ khổ), không phải nét vector.
+- Chưa có: layout/viewport tự tạo, xref, bảng (TABLE), object snap tracking, lineweight khi in.
+
 ## Có gì mới ở bản Pro 2.1 — giao diện máy tính kiểu AutoCAD
 
 Trên máy tính (cửa sổ rộng từ 1000 px, dùng chuột), PiCAD chuyển sang bố cục quen thuộc với người dùng AutoCAD:
 
-- **Ribbon** phía trên: thẻ Home (Draw, Modify, Layers, Annotation, Utilities, View), Annotate, View, Output.
+- **Ribbon** phía trên: thẻ Home (Draw, Modify, Annotation, Layers, Properties, Clipboard, Utilities), Annotate, View, Output.
 - **Cửa sổ dòng lệnh** phía dưới: lịch sử lệnh, câu nhắc kèm lựa chọn dạng `[Đóng(C)/Lùi điểm(U)]`, gõ lệnh ở bất cứ đâu.
 - **Tab Model / Layout** và **thanh trạng thái**: toạ độ con trỏ, ORTHO (F8), OSNAP (F3), đơn vị.
 - **Con trỏ chữ thập** với ô chọn; mở bản vẽ là vẽ được ngay, không cần bấm “Vẽ”.
@@ -119,7 +156,7 @@ Mở app một lần khi có mạng là đủ. Sau đó app chạy được khi 
 Ngoài bản web, PiCAD còn có file **APK** để cài thẳng lên Android (8.0 trở lên). Bản APK chứa sẵn toàn bộ app, kể cả bộ đọc DWG, nên **không cần mạng** và cũng không cần đưa web lên đâu.
 
 **Cách cài:**
-1. Gửi file `PiCAD-2.1.0.apk` sang điện thoại (Zalo, Google Drive, cáp USB…).
+1. Gửi file `PiCAD-3.0.0.apk` sang điện thoại (Zalo, Google Drive, cáp USB…).
 2. Mở file đó. Nếu máy hỏi, cho phép **Cài ứng dụng không rõ nguồn gốc** với ứng dụng đang dùng để mở (Zalo, Files…).
 3. Nếu Google Play Protect cảnh báo “ứng dụng chưa được quét”, chọn **Chi tiết → Vẫn cài đặt**. Cảnh báo này xuất hiện vì app không tải từ CH Play.
 
@@ -128,7 +165,7 @@ Trong app Android:
 - Nút **Chụp ảnh** mở bảng chia sẻ của Android để gửi ngay qua Zalo, Messenger.
 - Nút **Back** sẽ lần lượt đóng bảng đang mở, rồi về trang đầu, rồi mới thoát app.
 
-Bản 2.1.0 được ký bằng cùng khoá với các bản trước nên **cài đè lên được, không mất dữ liệu**.
+Bản 3.0.0 được ký bằng cùng khoá với các bản trước nên **cài đè lên được, không mất dữ liệu**.
 
 **Build lại APK** (cần JDK 21 và Android SDK; xem thêm `capacitor.config.json` và thư mục `android/`):
 
@@ -142,11 +179,11 @@ npm run android    # → android/app/build/outputs/apk/release/app-release.apk
 
 ## Bản cài máy tính Windows
 
-- **`PiCAD-Setup-2.1.0.exe`** (khoảng 4 MB): bộ cài cho Windows 10/11. Không cần quyền quản trị: app cài vào thư mục của người dùng, tạo biểu tượng trên Desktop và Start Menu. Gỡ trong *Cài đặt → Ứng dụng*.
+- **`PiCAD-Setup-3.0.0.exe`** (khoảng 4 MB): bộ cài cho Windows 10/11. Không cần quyền quản trị: app cài vào thư mục của người dùng, tạo biểu tượng trên Desktop và Start Menu. Gỡ trong *Cài đặt → Ứng dụng*.
   - PiCAD mở trong một cửa sổ riêng của **Microsoft Edge**, trình duyệt có sẵn trên Windows 10/11 (nếu không có Edge thì dùng Chrome). App chạy hoàn toàn trên máy, không cần mạng, không gửi bản vẽ đi đâu.
   - Nếu Windows SmartScreen báo *"Windows đã bảo vệ máy tính của bạn"*, bấm **Thông tin thêm → Vẫn chạy**. Cảnh báo này xuất hiện vì file cài chưa có chữ ký số mua từ hãng.
   - Sau khi cài, chuột phải vào file `.dwg`/`.dxf` → **Mở bằng → PiCAD**. App chỉ thêm vào danh sách *Mở bằng*, không giành quyền mở mặc định của AutoCAD.
-- **`PiCAD-2.1.0-Windows-khong-can-cai.zip`**: chỉ có một file `PiCAD.exe`. Giải nén rồi bấm đúp là chạy, dùng được cả trên máy không cho cài phần mềm.
+- **`PiCAD-3.0.0-Windows-khong-can-cai.zip`**: chỉ có một file `PiCAD.exe`. Giải nén rồi bấm đúp là chạy, dùng được cả trên máy không cho cài phần mềm.
 
 Build lại: `npm run desktop` (cần Go và NSIS) → thư mục `desktop-out/`. Mã nguồn của bản máy tính nằm trong `desktop/`:
 - `lite/main.go`: PiCAD.exe nhúng sẵn giao diện, chạy máy chủ nội bộ 127.0.0.1:51730 và mở cửa sổ Edge.

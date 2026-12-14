@@ -30,6 +30,10 @@ export interface Batch {
   lines: Float32Array;
   /** Tam giác (x1,y1,x2,y2,x3,y3,...) đã trừ gốc toạ độ. */
   tris: Float32Array;
+  /** Số hiệu đối tượng của từng đoạn thẳng trong `lines` (mỗi đoạn 4 số). */
+  lineEnt: Int32Array;
+  /** Số hiệu đối tượng của từng tam giác trong `tris` (mỗi tam giác 6 số). */
+  triEnt: Int32Array;
 }
 
 /** Một đoạn chữ có cùng chiều cao / màu trong một dòng. */
@@ -100,6 +104,8 @@ export interface EntInfo {
   layer: number;
   /** Tên block chứa đối tượng (nếu nằm trong block). */
   b?: string;
+  /** Số hiệu lần chèn block ngoài cùng: các đối tượng cùng số này được chọn như một khối. */
+  g?: number;
   /** Thuộc tính để hiển thị khi chạm vào. */
   p?: Record<string, number | string>;
   /** Đa giác kín (x,y,...) đã làm mịn cung, dùng để đo diện tích khi chạm vào. */
