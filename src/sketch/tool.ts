@@ -19,8 +19,8 @@ import {
 } from '../tools/measure';
 
 export type Cmd =
-  | 'line' | 'pline' | 'rect' | 'circle' | 'arc' | 'text' | 'dimali' | 'dimlin'
-  | 'erase' | 'move' | 'copy' | 'rotate' | 'mirror' | 'scale' | 'offset' | 'trim' | 'extend' | 'explode';
+  | 'line' | 'pline' | 'rect' | 'polygon' | 'circle' | 'arc' | 'text' | 'dimali' | 'dimlin'
+  | 'erase' | 'move' | 'copy' | 'rotate' | 'mirror' | 'scale' | 'offset' | 'trim' | 'extend' | 'fillet' | 'explode';
 
 export interface CmdInfo {
   /** Tên lệnh AutoCAD. */
@@ -37,6 +37,7 @@ export const CMDS: Record<Cmd, CmdInfo> = {
   line: { name: 'LINE', label: 'Đường thẳng', short: 'Đ.thẳng', alias: ['l', 'line'], group: 'draw' },
   pline: { name: 'PLINE', label: 'Polyline', alias: ['pl', 'pline'], group: 'draw' },
   rect: { name: 'RECTANG', label: 'Chữ nhật', alias: ['rec', 'rectang', 'rectangle'], group: 'draw' },
+  polygon: { name: 'POLYGON', label: 'Đa giác đều', short: 'Đa giác', alias: ['pol', 'polygon'], group: 'draw' },
   circle: { name: 'CIRCLE', label: 'Đường tròn', short: 'Đ.tròn', alias: ['c', 'circle'], group: 'draw' },
   arc: { name: 'ARC', label: 'Cung 3 điểm', short: 'Cung', alias: ['a', 'arc'], group: 'draw' },
   text: { name: 'TEXT', label: 'Chữ', alias: ['t', 'dt', 'mt', 'text'], group: 'draw' },
@@ -50,6 +51,7 @@ export const CMDS: Record<Cmd, CmdInfo> = {
   offset: { name: 'OFFSET', label: 'Song song', alias: ['o', 'offset'], group: 'edit' },
   trim: { name: 'TRIM', label: 'Cắt', alias: ['tr', 'trim'], group: 'edit' },
   extend: { name: 'EXTEND', label: 'Kéo dài', alias: ['ex', 'extend'], group: 'edit' },
+  fillet: { name: 'FILLET', label: 'Bo góc', alias: ['f', 'fillet'], group: 'edit' },
   explode: { name: 'EXPLODE', label: 'Phá khối', alias: ['x', 'explode'], group: 'edit' },
   erase: { name: 'ERASE', label: 'Xoá', alias: ['e', 'erase', 'del', 'delete'], group: 'edit' },
 };
@@ -207,6 +209,66 @@ export class SketchView implements SketchLayer {
   }
 }
 
+type LineShape = Extract<Shape, { t: 'line' }>;
+
+/** Đa giác đều nội tiếp đường tròn tâm (cx,cy) đi qua (px,py). */
+export function polygonShape(cx: number, cy: number, px: number, py: number, sides: number): Shape {
+  const r = Math.hypot(px - cx, py - cy), a0 = Math.atan2(py - cy, px - cx);
+  const pts: number[] = [px, py];
+  for (let k = 1; k < sides; k++) {
+    const a = a0 + (2 * Math.PI * k) / sides;
+    pts.push(cx + r * Math.cos(a), cy + r * Math.sin(a));
+  }
+  return { t: 'pline', pts, closed: true };
+}
+
+/**
+ * Bo góc hai đường thẳng. k1, k2: điểm đã nhấp trên mỗi đường (giữ lại phía được nhấp).
+ * Trả về chuỗi báo lỗi nếu không làm được.
+ */
+export function filletLines(
+  l1: LineShape, k1: [number, number], l2: LineShape, k2: [number, number], r: number,
+): { l1: LineShape; l2: LineShape; arc: Shape | null } | string {
+  const d1x = l1.x2 - l1.x1, d1y = l1.y2 - l1.y1, d2x = l2.x2 - l2.x1, d2y = l2.y2 - l2.y1;
+  const den = d1x * d2y - d1y * d2x;
+  const L1 = Math.hypot(d1x, d1y), L2 = Math.hypot(d2x, d2y);
+  if (!(L1 > 0) || !(L2 > 0) || Math.abs(den) < 1e-9 * L1 * L2) return 'Hai đường thẳng song song, không bo góc được.';
+  const t = ((l2.x1 - l1.x1) * d2y - (l2.y1 - l1.y1) * d2x) / den;
+  const ix = l1.x1 + t * d1x, iy = l1.y1 + t * d1y;
+  // hướng giữ lại trên mỗi đường: phía điểm nhấp so với giao điểm
+  const side = (l: LineShape, k: [number, number], L: number) => {
+    let ux = (l.x2 - l.x1) / L, uy = (l.y2 - l.y1) / L;
+    let sgn = (k[0] - ix) * ux + (k[1] - iy) * uy;
+    if (Math.abs(sgn) < 1e-9 * L) sgn = ((l.x1 + l.x2) / 2 - ix) * ux + ((l.y1 + l.y2) / 2 - iy) * uy;
+    if (sgn < 0) { ux = -ux; uy = -uy; }
+    const a = (l.x1 - ix) * ux + (l.y1 - iy) * uy, b = (l.x2 - ix) * ux + (l.y2 - iy) * uy;
+    const far = Math.max(a, b);
+    return { ux, uy, far, fx: a >= b ? l.x1 : l.x2, fy: a >= b ? l.y1 : l.y2 };
+  };
+  const s1 = side(l1, k1, L1), s2 = side(l2, k2, L2);
+  if (!(s1.far > 0) || !(s2.far > 0)) return 'Không bo góc được ở phía đã nhấp.';
+  if (!(r > 0)) {
+    return { l1: { t: 'line', x1: s1.fx, y1: s1.fy, x2: ix, y2: iy }, l2: { t: 'line', x1: ix, y1: iy, x2: s2.fx, y2: s2.fy }, arc: null };
+  }
+  const cos = Math.max(-1, Math.min(1, s1.ux * s2.ux + s1.uy * s2.uy));
+  const half = Math.acos(cos) / 2;
+  const tl = r / Math.tan(half);
+  if (!(tl < s1.far - 1e-9) || !(tl < s2.far - 1e-9)) return 'Bán kính bo quá lớn so với hai đường thẳng.';
+  const t1x = ix + s1.ux * tl, t1y = iy + s1.uy * tl, t2x = ix + s2.ux * tl, t2y = iy + s2.uy * tl;
+  const bl = Math.hypot(s1.ux + s2.ux, s1.uy + s2.uy);
+  const cd = r / Math.sin(half);
+  const cx = ix + ((s1.ux + s2.ux) / bl) * cd, cy = iy + ((s1.uy + s2.uy) / bl) * cd;
+  const a1 = Math.atan2(t1y - cy, t1x - cx), a2 = Math.atan2(t2y - cy, t2x - cx);
+  const tau = 2 * Math.PI;
+  const norm = (a: number) => ((a % tau) + tau) % tau;
+  const ccw = norm(a2 - a1) < Math.PI;
+  return {
+    l1: { t: 'line', x1: s1.fx, y1: s1.fy, x2: t1x, y2: t1y },
+    l2: { t: 'line', x1: t2x, y1: t2y, x2: s2.fx, y2: s2.fy },
+    arc: { t: 'arc', cx, cy, r, a0: norm(ccw ? a1 : a2), a1: norm(ccw ? a2 : a1) },
+  };
+}
+
 /* --------------------------------- công cụ --------------------------------- */
 
 export class DrawTool implements Tool {
@@ -232,12 +294,21 @@ export class DrawTool implements Tool {
   diam = false;
   /** MIRROR: xoá đối tượng gốc. */
   eraseSrc = false;
+  /** POLYGON: số cạnh. */
+  sides = 4;
+  /** FILLET: bán kính bo (0 = nối nhọn). */
+  filletR = 0;
+  /** Giao diện máy tính kiểu CAD: con trỏ chữ thập dài + ô chọn. */
+  cad = false;
+  /** Vị trí chuột trên màn hình (để vẽ con trỏ chữ thập). */
+  mouse: [number, number] | null = null;
   /** Câu hỏi nhập giá trị (ví dụ chiều cao chữ). */
   ask: { prompt: string; init: string; apply: (s: string) => string | null } | null = null;
 
   private dragging = false;
   private box: { x0: number; y0: number; x1: number; y1: number; drag: boolean } | null = null;
   private target = -1;
+  private pickPt: [number, number] = [0, 0];
 
   constructor(private v: Viewer, public sk: Sketch, public view: SketchView, private cb: DrawCallbacks) {}
 
@@ -270,8 +341,8 @@ export class DrawTool implements Tool {
     if (NEEDS_SEL.has(c)) {
       if (this.sel.size) this.afterSelect();
       else this.stage = 'sel';
-    } else if (c === 'offset') this.stage = 'val';
-    else if (c === 'trim' || c === 'extend') this.stage = 'pick';
+    } else if (c === 'offset' || c === 'polygon') this.stage = 'val';
+    else if (c === 'trim' || c === 'extend' || c === 'fillet') this.stage = 'pick';
     else this.stage = 'pt';
     this.changed();
   }
@@ -293,7 +364,7 @@ export class DrawTool implements Tool {
   private restart() {
     this.pts = [];
     this.target = -1;
-    this.stage = this.cmd === 'offset' ? 'pick' : this.cmd === 'trim' || this.cmd === 'extend' ? 'pick' : 'pt';
+    this.stage = this.cmd === 'offset' || this.cmd === 'trim' || this.cmd === 'extend' || this.cmd === 'fillet' ? 'pick' : 'pt';
     if (!this.fine) this.cursor = null;
     this.changed();
   }
@@ -349,6 +420,12 @@ export class DrawTool implements Tool {
       case 'line': return n === 0 ? 'Điểm đầu' : 'Điểm tiếp theo — hoặc nhập độ dài';
       case 'pline': return n === 0 ? 'Điểm đầu' : 'Điểm tiếp theo — hoặc nhập độ dài';
       case 'rect': return n === 0 ? 'Góc thứ nhất' : 'Góc đối diện — hoặc nhập rộng,cao';
+      case 'polygon':
+        if (this.stage === 'val') return `Nhập số cạnh <${this.sides}>`;
+        return n === 0 ? `Tâm đa giác (${this.sides} cạnh)` : 'Nhập bán kính đường tròn ngoại tiếp — hoặc chọn điểm';
+      case 'fillet':
+        if (this.stage === 'val') return `Nhập bán kính bo góc <${fmt(this.filletR)}>`;
+        return this.target < 0 ? `${tap} vào đường thẳng thứ nhất (bán kính ${fmt(this.filletR)})` : `${tap} vào đường thẳng thứ hai`;
       case 'circle': return n === 0 ? 'Tâm đường tròn' : this.diam ? 'Nhập đường kính — hoặc chọn điểm' : 'Nhập bán kính — hoặc chọn điểm';
       case 'arc': return ['Điểm đầu cung', 'Điểm thứ hai trên cung', 'Điểm cuối cung'][n] ?? '';
       case 'text': return this.stage === 'txt' ? 'Nhập nội dung chữ rồi bấm OK' : `Vị trí đặt chữ (cao ${fmt(this.sk.textH)})`;
@@ -380,6 +457,7 @@ export class DrawTool implements Tool {
     if (this.cmd === 'circle' && n === 1) o.push({ key: 'D', label: 'Đường kính', on: this.diam });
     if (this.cmd === 'mirror' && this.stage === 'pt') o.push({ key: 'X', label: 'Xoá gốc', on: this.eraseSrc });
     if (this.cmd === 'offset' && this.stage !== 'val') o.push({ key: 'D', label: 'Đổi khoảng cách' });
+    if (this.cmd === 'fillet' && this.stage !== 'val') o.push({ key: 'R', label: 'Bán kính' });
     return o;
   }
 
@@ -412,6 +490,9 @@ export class DrawTool implements Tool {
       case 'X':
         this.eraseSrc = !this.eraseSrc;
         break;
+      case 'R':
+        if (this.cmd === 'fillet') { this.stage = 'val'; this.target = -1; }
+        break;
     }
     this.changed();
   }
@@ -424,7 +505,8 @@ export class DrawTool implements Tool {
     if (this.cmd === 'line') return this.pts.length >= 2;
     if (this.cmd === 'copy') return this.pts.length >= 2;
     if (this.cmd === 'offset') return this.stage === 'val' ? this.offsetDist > 0 : true;
-    return this.cmd === 'trim' || this.cmd === 'extend';
+    if (this.cmd === 'polygon') return this.stage === 'val';
+    return this.cmd === 'trim' || this.cmd === 'extend' || this.cmd === 'fillet';
   }
 
   /** Enter / chuột phải / nút "Xong". */
@@ -446,8 +528,10 @@ export class DrawTool implements Tool {
       return;
     }
     if (c === 'offset' && this.stage === 'val' && this.offsetDist > 0) { this.stage = 'pick'; this.changed(); return; }
+    if (c === 'polygon' && this.stage === 'val') { this.stage = 'pt'; this.changed(); return; }
+    if (c === 'fillet' && this.stage === 'val') { this.stage = 'pick'; this.changed(); return; }
     if (c === 'text' && this.stage === 'txt') { this.restart(); return; }
-    if ((c === 'line' || c === 'pline' || c === 'rect' || c === 'circle' || c === 'arc' || c === 'dimlin' || c === 'dimali') && this.pts.length) {
+    if ((c === 'line' || c === 'pline' || c === 'rect' || c === 'polygon' || c === 'circle' || c === 'arc' || c === 'dimlin' || c === 'dimali') && this.pts.length) {
       this.restart();
       return;
     }
@@ -528,13 +612,27 @@ export class DrawTool implements Tool {
       if (c) { this.start(c); return true; }
       if (low === 'u' || low === 'undo') { this.undo(); return true; }
       if (low === 'redo') { this.redo(); return true; }
-      this.cb.onMessage(`Không có lệnh “${s}”. Thử: L, PL, REC, C, A, T, DLI, M, CO, RO, MI, SC, O, TR, EX, X, E.`);
+      this.cb.onMessage(`Không có lệnh “${s}”. Thử: L, PL, REC, POL, C, A, T, DLI, M, CO, RO, MI, SC, O, TR, EX, F, X, E.`);
       return false;
     }
     const up = s.toUpperCase();
     if (this.options.some((o) => o.key === up)) { this.option(up); return true; }
     if (this.stage === 'val') {
       const n = parseNum(s);
+      if (this.cmd === 'fillet') {
+        if (n === null || n < 0) { this.cb.onMessage('Hãy nhập bán kính từ 0 trở lên.'); return false; }
+        this.filletR = n;
+        this.stage = 'pick';
+        this.changed();
+        return true;
+      }
+      if (this.cmd === 'polygon') {
+        if (n === null || n < 3 || n > 1024 || n !== Math.floor(n)) { this.cb.onMessage('Số cạnh phải là số nguyên từ 3 đến 1024.'); return false; }
+        this.sides = n;
+        this.stage = 'pt';
+        this.changed();
+        return true;
+      }
       if (n === null || !(n > 0)) { this.cb.onMessage('Hãy nhập một số lớn hơn 0.'); return false; }
       if (this.cmd === 'offset') { this.offsetDist = n; this.stage = 'pick'; }
       else if (this.cmd === 'scale') {
@@ -675,6 +773,13 @@ export class DrawTool implements Tool {
           this.restart();
         }
         break;
+      case 'polygon':
+        if (!n) P.push(x, y);
+        else if (!same) {
+          this.sk.add([polygonShape(P[0], P[1], x, y, this.sides)]);
+          this.restart();
+        }
+        break;
       case 'circle':
         if (!n) P.push(x, y);
         else if (!same) {
@@ -793,6 +898,25 @@ export class DrawTool implements Tool {
     return out;
   }
 
+  /** FILLET: chọn lần lượt hai đường thẳng. */
+  private filletAt(x: number, y: number) {
+    const id = this.pickAt(x, y);
+    const e = id >= 0 ? this.sk.get(id) : null;
+    if (!e) { this.cb.onMessage('Hãy nhấp vào đường thẳng bạn đã vẽ.'); return; }
+    if (e.shape.t !== 'line') { this.cb.onMessage('Bo góc hiện chỉ làm được với hai đường thẳng (phá polyline bằng X trước).'); return; }
+    if (this.target < 0 || this.target === id || !this.sk.get(this.target)) {
+      this.target = id;
+      this.pickPt = [x, y];
+      return;
+    }
+    const a = this.sk.get(this.target)!;
+    const r = filletLines(a.shape as LineShape, this.pickPt, e.shape, [x, y], this.filletR);
+    if (typeof r === 'string') { this.cb.onMessage(r); this.target = -1; return; }
+    const first = this.target;
+    this.sk.replace([first, id], (o) => (o.id === first ? (r.arc ? [r.l1, r.arc] : [r.l1]) : [r.l2]));
+    this.target = -1;
+  }
+
   private trimAt(x: number, y: number) {
     const id = this.pickAt(x, y);
     const e = id >= 0 ? this.sk.get(id) : null;
@@ -857,7 +981,8 @@ export class DrawTool implements Tool {
         if (!e) this.cb.onMessage('Hãy chạm vào nét bạn đã vẽ.');
         else if (e.shape.t === 'text' || e.shape.t === 'dim') this.cb.onMessage('Không tạo song song được cho chữ và kích thước.');
         else { this.target = id; this.stage = 'side'; }
-      } else this.trimAt(x, y);
+      } else if (this.cmd === 'fillet') this.filletAt(x, y);
+      else this.trimAt(x, y);
       this.changed();
       return;
     }
@@ -894,6 +1019,7 @@ export class DrawTool implements Tool {
 
   onHover(sx: number, sy: number) {
     if (!this.fine) return;
+    this.mouse = [sx, sy];
     const [x, y] = this.v.toWorld(sx, sy);
     if (this.stage === 'pt') {
       this.cursor = this.snapAt(sx, sy);
@@ -908,6 +1034,7 @@ export class DrawTool implements Tool {
 
   onHoverEnd() {
     if (!this.fine) return;
+    this.mouse = null;
     this.cursor = null;
     this.view.hot = -1;
     this.changed();
@@ -994,6 +1121,9 @@ export class DrawTool implements Tool {
       case 'rect':
         if (n && c) out.push({ t: 'pline', pts: [P[0], P[1], c.x, P[1], c.x, c.y, P[0], c.y], closed: true });
         break;
+      case 'polygon':
+        if (n && c && Math.hypot(c.x - P[0], c.y - P[1]) > 0) out.push(polygonShape(P[0], P[1], c.x, c.y, this.sides));
+        break;
       case 'circle':
         if (n && c) {
           const r = Math.hypot(c.x - P[0], c.y - P[1]);
@@ -1036,6 +1166,7 @@ export class DrawTool implements Tool {
     const ang = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
     switch (this.cmd) {
       case 'circle': return `R ${fmt(L)} · D ${fmt(2 * L)}`;
+      case 'polygon': return `R ${fmt(L)}`;
       case 'rect': return `${fmt(Math.abs(dx))} × ${fmt(Math.abs(dy))}`;
       case 'rotate': return `${fmt(ang)}°`;
       case 'arc': case 'dimlin': case 'dimali': return this.pts.length === 2 ? fmt(L) : '';
@@ -1071,9 +1202,27 @@ export class DrawTool implements Tool {
     }
     ctx.restore();
     const c = this.cursor;
+    if (this.cad && this.fine && this.mouse) {
+      // con trỏ kiểu CAD: chữ thập dài, ô vuông chọn khi chưa ở bước đặt điểm
+      const [mx, my] = c && this.stage === 'pt' ? map(c.x, c.y) : this.mouse;
+      const picking = this.stage !== 'pt';
+      const g = picking ? 5 : 0, arm = 56;
+      ctx.save();
+      ctx.strokeStyle = this.dark ? 'rgba(255,255,255,0.92)' : 'rgba(0,0,0,0.88)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      const X = Math.round(mx) + 0.5, Y = Math.round(my) + 0.5;
+      ctx.moveTo(X - arm, Y); ctx.lineTo(X - g, Y);
+      ctx.moveTo(X + g, Y); ctx.lineTo(X + arm, Y);
+      ctx.moveTo(X, Y - arm); ctx.lineTo(X, Y - g);
+      ctx.moveTo(X, Y + g); ctx.lineTo(X, Y + arm);
+      ctx.stroke();
+      if (picking) ctx.strokeRect(X - 5, Y - 5, 10, 10);
+      ctx.restore();
+    }
     if (!c || this.stage !== 'pt') return;
     const [cx, cy] = map(c.x, c.y);
-    drawCrosshair(ctx, cx, cy, this.dark);
+    if (!(this.cad && this.fine)) drawCrosshair(ctx, cx, cy, this.dark);
     if (c.type) drawSnapMarker(ctx, cx, cy, c.type);
     const ro = this.readout();
     if (this.fine) {

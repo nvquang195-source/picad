@@ -282,4 +282,33 @@ describe('lệnh vẽ', () => {
     t.submit('x');
     expect(sk.ents.length).toBe(n + 2);
   });
+  it('POLYGON và FILLET', () => {
+    const { t, sk } = fakeTool();
+    t.submit('pol'); t.submit('6'); t.submit('#0,0'); t.submit('#100,0');
+    const p = sk.ents[0].shape as any;
+    expect(p.t).toBe('pline');
+    expect(p.closed).toBe(true);
+    expect(p.pts.length).toBe(12);
+    expect(p.pts[2]).toBeCloseTo(50, 9);
+    expect(p.pts[3]).toBeCloseTo(86.6025403784, 6);
+    t.cancel(); t.cancel();
+    sk.add([line(0, 500, 100, 500)]);
+    sk.add([line(150, 550, 150, 700)]);
+    t.submit('f'); t.submit('r'); t.submit('30');
+    t.onTap(50, 500); t.onTap(150, 650);
+    const kinds = sk.ents.slice(1).map((e) => e.shape.t);
+    expect(kinds).toEqual(['line', 'arc', 'line']);
+    expect(sk.ents[1].shape).toEqual(line(0, 500, 120, 500));
+    const a = sk.ents[2].shape as any;
+    expect([a.cx, a.cy, a.r]).toEqual([120, 530, 30]);
+    expect(a.a0).toBeCloseTo(1.5 * Math.PI, 9);
+    expect(a.a1).toBeCloseTo(0, 9);
+    expect(sk.ents[3].shape).toEqual(line(150, 530, 150, 700));
+    // bán kính 0: nối nhọn
+    sk.undo();
+    t.cancel();
+    t.submit('f'); t.submit('r'); t.submit('0');
+    t.onTap(50, 500); t.onTap(150, 650);
+    expect(sk.ents.slice(1).map((e) => e.shape)).toEqual([line(0, 500, 150, 500), line(150, 500, 150, 700)]);
+  });
 });

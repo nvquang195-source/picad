@@ -2,7 +2,7 @@
 
 export const APP_NAME = 'PiCAD';
 export const AUTHOR = 'Nguyễn Văn Quang';
-export const APP_VERSION = '2.0.0';
+export const APP_VERSION = '2.1.0';
 /** Địa chỉ bản web (GitHub Pages) để gửi cho bạn bè từ bản APK / bản cài máy tính. */
 export const WEB_URL = 'https://nvquang195-source.github.io/picad/';
 
@@ -79,7 +79,7 @@ export const SHORTCUTS: [string, string][] = [
 export const DRAW_SHORTCUTS: [string, string][] = [
   ['L', 'LINE – đường thẳng'],
   ['PL', 'PLINE – polyline'],
-  ['REC', 'RECTANG – hình chữ nhật'],
+  ['REC / POL', 'RECTANG hình chữ nhật / POLYGON đa giác đều'],
   ['C', 'CIRCLE – đường tròn (gõ số = bán kính, D = đường kính)'],
   ['A', 'ARC – cung tròn qua 3 điểm'],
   ['T', 'TEXT – chữ'],
@@ -88,6 +88,10 @@ export const DRAW_SHORTCUTS: [string, string][] = [
   ['RO / MI / SC', 'ROTATE xoay / MIRROR đối xứng / SCALE tỉ lệ'],
   ['O', 'OFFSET – tạo nét song song'],
   ['TR / EX', 'TRIM cắt / EXTEND kéo dài'],
+  ['F', 'FILLET – bo góc hai đường thẳng (R = đổi bán kính, 0 = nối nhọn)'],
+  ['Z', 'ZOOM – xem toàn bộ bản vẽ'],
+  ['LA / DI / AA', 'Bảng layer / đo khoảng cách / đo diện tích'],
+  ['SAVE / NEW / OPEN', 'Xuất DXF / bản vẽ mới / mở file'],
   ['X', 'EXPLODE – phá polyline, kích thước'],
   ['E / Delete', 'ERASE – xoá'],
   ['Enter / Space / chuột phải', 'Kết thúc, hoặc lặp lại lệnh vừa dùng'],

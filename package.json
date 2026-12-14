@@ -1,6 +1,6 @@
 {
   "name": "picad",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "PiCAD – xem bản vẽ DWG/DXF và đo trên điện thoại",
   "scripts": {
     "dev": "vite --host",

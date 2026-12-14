@@ -6,21 +6,22 @@ import { cssColor } from '../model/aci';
 import { SNAP_LABEL } from '../tools/measure';
 import { CMDS, parseNum, type Cmd, type DrawTool } from '../sketch/tool';
 import {
-  IconArc, IconBox, IconCheck, IconCircle, IconClose, IconDim, IconDimAli, IconDownload, IconDup, IconExplode, IconExtend,
+  IconArc, IconBox, IconCheck, IconFillet, IconPolygon, IconCircle, IconClose, IconDim, IconDimAli, IconDownload, IconDup, IconExplode, IconExtend,
   IconLine, IconMagnet, IconMirror, IconMove, IconOffset, IconOrtho, IconPin, IconPline, IconPlus, IconRect, IconRedo,
   IconRotate, IconScale, IconText, IconTrash, IconTrim, IconUndo,
 } from './icons';
 
-const CMD_ICON: Record<Cmd, () => JSX.Element> = {
+export const CMD_ICON: Record<Cmd, () => JSX.Element> = {
+  polygon: IconPolygon, fillet: IconFillet,
   line: IconLine, pline: IconPline, rect: IconRect, circle: IconCircle, arc: IconArc, text: IconText,
   dimlin: IconDim, dimali: IconDimAli, move: IconMove, copy: IconDup, rotate: IconRotate, mirror: IconMirror,
   scale: IconScale, offset: IconOffset, trim: IconTrim, extend: IconExtend, explode: IconExplode, erase: IconTrash,
 };
 
-const NEW_LAYER = '__picad_new_layer__';
+export const NEW_LAYER = '__picad_new_layer__';
 
-const DRAW: Cmd[] = ['line', 'pline', 'rect', 'circle', 'arc', 'text', 'dimlin', 'dimali'];
-const EDIT: Cmd[] = ['move', 'copy', 'rotate', 'mirror', 'scale', 'offset', 'trim', 'extend', 'explode', 'erase'];
+const DRAW: Cmd[] = ['line', 'pline', 'rect', 'circle', 'arc', 'polygon', 'text', 'dimlin', 'dimali'];
+const EDIT: Cmd[] = ['move', 'copy', 'rotate', 'mirror', 'scale', 'offset', 'trim', 'extend', 'fillet', 'explode', 'erase'];
 
 /** Màu gợi ý khi tạo layer mới (RGB). */
 export const LAYER_COLORS = [0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0xffffff, 0xff7f00, 0x808080];
@@ -69,7 +70,7 @@ export function DrawBar(p: {
 
   const placeholder = t.ask ? 'Nhập giá trị' : t.freeText ? 'Nội dung chữ' : stage === 'val' ? 'Nhập số'
     : stage === 'pt' ? (t.pts.length ? 'Độ dài · x,y · @dx,dy · dài<góc' : 'Toạ độ x,y (hoặc chạm vào bản vẽ)')
-      : p.fine ? 'Gõ lệnh: L, PL, REC, C, A, T, DLI, M, CO, RO, MI, SC, O, TR, EX, X, E' : '';
+      : p.fine ? 'Gõ lệnh: L, PL, REC, POL, C, A, T, DLI, M, CO, RO, MI, SC, O, TR, EX, F, X, E' : '';
 
   const info = t.cmd ? CMDS[t.cmd] : null;
   const Ic = t.cmd ? CMD_ICON[t.cmd] : null;

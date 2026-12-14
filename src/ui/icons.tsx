@@ -165,3 +165,18 @@ export const IconBox = () => (
 export const IconNew = () => (
   <S><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M12 11v6M9 14h6" /></S>
 );
+export const IconPolygon = () => (
+  <S><path d="M12 3 20.5 9.2 17.3 19.5H6.7L3.5 9.2z" /></S>
+);
+export const IconFillet = () => (
+  <S><path d="M4 20V11a7 7 0 0 1 7-7h9" /><path d="M4 4h3M4 4v3" stroke-dasharray="1.5 2.5" /></S>
+);
+export const IconSave = () => (
+  <S><path d="M5 4h11l4 4v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" /><path d="M8 4v5h7V4M7 20v-6h10v6" /></S>
+);
+export const IconZoomIn = () => (
+  <S><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2M8.5 11h5M11 8.5v5" /></S>
+);
+export const IconZoomOut = () => (
+  <S><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2M8.5 11h5" /></S>
+);

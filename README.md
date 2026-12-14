@@ -2,7 +2,7 @@
 
 **Xem bản vẽ DWG/DXF, đo khoảng cách, diện tích, góc và vẽ thêm bằng lệnh như AutoCAD — trên iPhone, Samsung/Android và máy tính.**
 
-Tác giả: **Nguyễn Văn Quang** · Phiên bản 2.0.0
+Tác giả: **Nguyễn Văn Quang** · Phiên bản 2.1.0
 
 PiCAD là ứng dụng web cài được như app (PWA). Mở một lần, cài lên màn hình chính, sau đó dùng được cả khi không có mạng. File bản vẽ được đọc ngay trên máy và **không gửi lên đâu cả**.
 
@@ -11,6 +11,19 @@ PiCAD là ứng dụng web cài được như app (PWA). Mở một lần, cài 
 ![Ảnh màn hình: trang đầu, đo khoảng cách có kính lúp, đo diện tích, layout, giao diện sáng](docs/screenshots.png)
 
 ---
+
+## Có gì mới ở bản Pro 2.1 — giao diện máy tính kiểu AutoCAD
+
+Trên máy tính (cửa sổ rộng từ 1000 px, dùng chuột), PiCAD chuyển sang bố cục quen thuộc với người dùng AutoCAD:
+
+- **Ribbon** phía trên: thẻ Home (Draw, Modify, Layers, Annotation, Utilities, View), Annotate, View, Output.
+- **Cửa sổ dòng lệnh** phía dưới: lịch sử lệnh, câu nhắc kèm lựa chọn dạng `[Đóng(C)/Lùi điểm(U)]`, gõ lệnh ở bất cứ đâu.
+- **Tab Model / Layout** và **thanh trạng thái**: toạ độ con trỏ, ORTHO (F8), OSNAP (F3), đơn vị.
+- **Con trỏ chữ thập** với ô chọn; mở bản vẽ là vẽ được ngay, không cần bấm “Vẽ”.
+- Lệnh mới: **POLYGON** (POL), **FILLET** (F, lựa chọn R để đổi bán kính; bán kính 0 = nối nhọn hai đường).
+- Gõ thêm được: `Z` (xem toàn bộ), `LA` (layer), `DI`, `AA` (đo), `LI` (xem thông tin đối tượng gốc), `SAVE`, `NEW`, `OPEN`, `ST` (cao chữ).
+
+Điện thoại và cửa sổ hẹp vẫn dùng giao diện chạm như bản 2.0. Biểu tượng trên ribbon là của PiCAD tự vẽ.
 
 ## Có gì mới ở bản Pro 2.0 — vẽ bằng lệnh như AutoCAD
 
@@ -106,7 +119,7 @@ Mở app một lần khi có mạng là đủ. Sau đó app chạy được khi 
 Ngoài bản web, PiCAD còn có file **APK** để cài thẳng lên Android (8.0 trở lên). Bản APK chứa sẵn toàn bộ app, kể cả bộ đọc DWG, nên **không cần mạng** và cũng không cần đưa web lên đâu.
 
 **Cách cài:**
-1. Gửi file `PiCAD-2.0.0.apk` sang điện thoại (Zalo, Google Drive, cáp USB…).
+1. Gửi file `PiCAD-2.1.0.apk` sang điện thoại (Zalo, Google Drive, cáp USB…).
 2. Mở file đó. Nếu máy hỏi, cho phép **Cài ứng dụng không rõ nguồn gốc** với ứng dụng đang dùng để mở (Zalo, Files…).
 3. Nếu Google Play Protect cảnh báo “ứng dụng chưa được quét”, chọn **Chi tiết → Vẫn cài đặt**. Cảnh báo này xuất hiện vì app không tải từ CH Play.
 
@@ -115,7 +128,7 @@ Trong app Android:
 - Nút **Chụp ảnh** mở bảng chia sẻ của Android để gửi ngay qua Zalo, Messenger.
 - Nút **Back** sẽ lần lượt đóng bảng đang mở, rồi về trang đầu, rồi mới thoát app.
 
-Bản 2.0.0 được ký bằng cùng khoá với 1.0.0 và 1.2.0 nên **cài đè lên được, không mất dữ liệu**.
+Bản 2.1.0 được ký bằng cùng khoá với các bản trước nên **cài đè lên được, không mất dữ liệu**.
 
 **Build lại APK** (cần JDK 21 và Android SDK; xem thêm `capacitor.config.json` và thư mục `android/`):
 
@@ -129,11 +142,11 @@ npm run android    # → android/app/build/outputs/apk/release/app-release.apk
 
 ## Bản cài máy tính Windows
 
-- **`PiCAD-Setup-2.0.0.exe`** (khoảng 4 MB): bộ cài cho Windows 10/11. Không cần quyền quản trị: app cài vào thư mục của người dùng, tạo biểu tượng trên Desktop và Start Menu. Gỡ trong *Cài đặt → Ứng dụng*.
+- **`PiCAD-Setup-2.1.0.exe`** (khoảng 4 MB): bộ cài cho Windows 10/11. Không cần quyền quản trị: app cài vào thư mục của người dùng, tạo biểu tượng trên Desktop và Start Menu. Gỡ trong *Cài đặt → Ứng dụng*.
   - PiCAD mở trong một cửa sổ riêng của **Microsoft Edge**, trình duyệt có sẵn trên Windows 10/11 (nếu không có Edge thì dùng Chrome). App chạy hoàn toàn trên máy, không cần mạng, không gửi bản vẽ đi đâu.
   - Nếu Windows SmartScreen báo *"Windows đã bảo vệ máy tính của bạn"*, bấm **Thông tin thêm → Vẫn chạy**. Cảnh báo này xuất hiện vì file cài chưa có chữ ký số mua từ hãng.
   - Sau khi cài, chuột phải vào file `.dwg`/`.dxf` → **Mở bằng → PiCAD**. App chỉ thêm vào danh sách *Mở bằng*, không giành quyền mở mặc định của AutoCAD.
-- **`PiCAD-2.0.0-Windows-khong-can-cai.zip`**: chỉ có một file `PiCAD.exe`. Giải nén rồi bấm đúp là chạy, dùng được cả trên máy không cho cài phần mềm.
+- **`PiCAD-2.1.0-Windows-khong-can-cai.zip`**: chỉ có một file `PiCAD.exe`. Giải nén rồi bấm đúp là chạy, dùng được cả trên máy không cho cài phần mềm.
 
 Build lại: `npm run desktop` (cần Go và NSIS) → thư mục `desktop-out/`. Mã nguồn của bản máy tính nằm trong `desktop/`:
 - `lite/main.go`: PiCAD.exe nhúng sẵn giao diện, chạy máy chủ nội bộ 127.0.0.1:51730 và mở cửa sổ Edge.
@@ -169,7 +182,7 @@ File mẫu nằm trong `samples/`:
 
 - **Netlify:** kéo thả thư mục `dist` vào <https://app.netlify.com/drop>.
 - **Vercel:** `npx vercel` → Build command `npm run build`, Output `dist`.
-- **GitHub Pages:** đẩy mã lên GitHub, rồi bật Pages với GitHub Actions. Có thể dùng workflow mẫu “Static HTML” và trỏ tới `dist`.
+- **GitHub Pages:** repo phải ở chế độ Public. Mỗi lần đẩy mã lên nhánh `main`, workflow `.github/workflows/pages.yml` tự build và đẩy thư mục `dist` lên nhánh `gh-pages`; GitHub phát trang web từ nhánh đó.
 - **Cloudflare Pages:** Build command `npm run build`, Output `dist`.
 
 Nếu muốn dùng chức năng mở DWG thì máy chủ cần trả về file `.wasm` với kiểu `application/wasm`. Các dịch vụ kể trên đều đã làm sẵn việc này.

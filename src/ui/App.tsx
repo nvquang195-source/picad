@@ -18,9 +18,10 @@ import {
   APP_NAME, APP_VERSION, AUTHOR, DRAW_SHORTCUTS, ENT_NAME, ERR_DWG_HELP, MODE_HINT, MODE_HINT_MOUSE, MODE_NAME, SHORTCUTS, WEB_URL,
 } from '../i18n/vi';
 import { Sketch, type SketchData } from '../sketch/model';
-import { DrawTool, SketchView, niceNum } from '../sketch/tool';
+import { CMDS, DrawTool, SketchView, niceNum, type Cmd } from '../sketch/tool';
 import { blankDxf, extractSketch, writeDxf } from '../sketch/dxf';
 import { DrawBar, NewLayerForm } from './DrawBar';
+import { CadBottom, CadTop, askTextHeight, type CadActions } from './CadShell';
 import {
   IconAngle, IconArea, IconCamera, IconCheck, IconClose, IconCopy, IconCursor, IconDist, IconDownload, IconFile, IconFit,
   IconHelp, IconHome, IconInfo, IconKeyboard, IconLayers, IconList, IconMagnet, IconMinus, IconMonitor, IconMore,
@@ -118,6 +119,31 @@ export function App() {
 
   const units = useMemo(() => new Units(settings, drawing?.insunits ?? 0), [settings, drawing]);
 
+  /* Giao diện máy tính kiểu CAD (ribbon + dòng lệnh): chuột + cửa sổ đủ rộng. */
+  const [wide, setWide] = useState(window.innerWidth >= 1000 && window.innerHeight >= 520);
+  useEffect(() => {
+    const f = () => setWide(window.innerWidth >= 1000 && window.innerHeight >= 520);
+    window.addEventListener('resize', f);
+    return () => window.removeEventListener('resize', f);
+  }, []);
+  const cad = fine && wide && !!drawing;
+  const cadRef = useRef(false);
+  cadRef.current = cad;
+  /** Ở giao diện CAD: tự vào chế độ lệnh vẽ (false = đang xem thông tin đối tượng gốc). */
+  const [autoDraw, setAutoDraw] = useState(true);
+  /** Lịch sử dòng lệnh. */
+  const logRef = useRef<string[]>([]);
+  const log = (line: string) => {
+    const L = logRef.current;
+    L.push(line);
+    if (L.length > 200) L.splice(0, L.length - 200);
+  };
+  useEffect(() => {
+    const dt = drawRef.current, vv = viewerRef.current;
+    if (dt && dt.cad !== cad) { dt.cad = cad; vv?.requestRender(); }
+    if (cad && autoDraw && !drawMode && !loading && vv && vv.drawing && vv.spaceIdx === 0 && toolRef.current?.mode === 'inspect') enterDraw(true);
+  });
+
   /** Nút Back của Android / phím Esc: đóng bảng → bỏ chọn → về trang đầu. */
   const backRef = useRef<() => boolean>(() => false);
   backRef.current = () => {
@@ -126,11 +152,12 @@ export function App() {
     if (pick >= 0) { setPick(-1); viewerRef.current?.setHighlight(-1); return true; }
     if (drawMode) {
       if (cmdText) setCmdText('');
-      else if (!drawRef.current?.cancel()) exitDraw();
+      else if (!drawRef.current?.cancel() && !cad) exitDraw();
       return true;
     }
     const t = toolRef.current;
     if (t && t.mode !== 'inspect') { if (!t.cancel()) setMode('inspect'); return true; }
+    if (cad) { if (!autoDraw) setAutoDraw(true); return true; }
     if (drawing) { closeDrawing(); return true; }
     return false;
   };
@@ -141,28 +168,32 @@ export function App() {
     const upd = () => {
       const v = viewerRef.current;
       if (!v) return;
-      const H = window.innerHeight;
       const tb = document.querySelector('.topbar');
+      const isCad = !!document.querySelector('.cad-top');
       // chưa có bản vẽ (trang đầu): giữ giá trị mặc định để lần "Toàn bộ" đầu tiên không bị che
-      if (!tb) { v.insets = { top: 68, bottom: 96 }; return; }
-      const top = tb.getBoundingClientRect().bottom;
+      if (!tb && !isCad) { v.insets = { top: 68, bottom: 96 }; return; }
+      // giao diện CAD: khung vẽ nằm giữa ribbon và dòng lệnh → toạ độ tính theo khung vẽ
+      const host = isCad ? hostRef.current?.getBoundingClientRect() : null;
+      const oy = host?.top ?? 0;
+      const H = host?.height ?? window.innerHeight;
+      const top = tb ? tb.getBoundingClientRect().bottom : 0;
       let bottom = H;
       for (const sel of ['.toolbar', '.measure', '.info-card']) {
         const r = document.querySelector(sel)?.getBoundingClientRect();
         // chỉ tính phần tử nằm ở nửa dưới màn hình (trên máy tính thanh đo nằm góc trên trái)
-        if (r && r.height && r.top > H * 0.45) bottom = Math.min(bottom, r.top);
+        if (r && r.height && r.top - oy > H * 0.45) bottom = Math.min(bottom, r.top - oy);
       }
       // máy tính: bảng đo / bảng vẽ nổi ở góc trên trái
       let left = 0;
-      const pr = document.querySelector('.measure')?.getBoundingClientRect();
-      if (pr && pr.height && pr.top < H * 0.45 && pr.width < window.innerWidth * 0.5) left = pr.right + 8;
+      const pr = (document.querySelector('.measure') ?? document.querySelector('.info-card'))?.getBoundingClientRect();
+      if (pr && pr.height && pr.top - oy < H * 0.45 && pr.width < window.innerWidth * 0.5) left = pr.right + 8;
       const next = { top: Math.round(top + 8), bottom: Math.round(H - bottom + 8), left: Math.round(left) };
       // bảng đo / bảng vẽ vừa hiện ra hoặc vừa đóng: dời bản vẽ để phần đang xem không bị che
       const has = !!pr && pr.height > 0;
       const sh = panelShift.current;
       if (has && !sh) {
         const tr = document.querySelector('.toolbar')?.getBoundingClientRect();
-        const base = tr && tr.top > H * 0.45 ? H - tr.top + 8 : 8;
+        const base = tr && tr.top - oy > H * 0.45 ? H - (tr.top - oy) + 8 : 8;
         const dx = left / 2, dy = Math.max(0, next.bottom - base) / 2;
         panelShift.current = { dx, dy };
         if (dx || dy) v.panBy(dx, -dy);
@@ -216,7 +247,7 @@ export function App() {
     // PiCAD Pro: lớp nét vẽ thêm + công cụ lệnh
     const sk = new Sketch();
     const view = new SketchView(sk, v);
-    const dt = new DrawTool(v, sk, view, { onChange: () => bump(0), onMessage: (m) => showToast(m) });
+    const dt = new DrawTool(v, sk, view, { onChange: () => bump(0), onMessage: (m) => { log(m); showToast(m); } });
     dt.fine = FINE_POINTER;
     sketchRef.current = sk;
     drawRef.current = dt;
@@ -484,7 +515,7 @@ export function App() {
     if (fileRef.current?.name === name) enterDraw();
   }
 
-  function enterDraw() {
+  function enterDraw(auto = false) {
     const vv = viewerRef.current, dt = drawRef.current, sk = sketchRef.current;
     if (!vv || !dt || !sk || !vv.drawing) return;
     if (vv.spaceIdx !== 0) { showToast('Chỉ vẽ được trong Model. Hãy chọn “Model” ở góc trên rồi bấm Vẽ.', 5000); return; }
@@ -499,8 +530,9 @@ export function App() {
     dt.fine = fineRef.current;
     vv.tool = dt;
     setCmdText('');
-    setPanel(null);
+    if (!auto) setPanel(null);
     setDrawMode(true);
+    if (auto || cadRef.current) return;
     getKV<boolean>('guide-draw', false).then((seen) => {
       if (!seen) { putKV('guide-draw', true); setGuide('draw'); }
     });
@@ -519,8 +551,54 @@ export function App() {
   function submitCmd() {
     const dt = drawRef.current;
     if (!dt) return;
+    const before = dt.ask ? dt.ask.prompt + ':' : dt.cmd ? `${CMDS[dt.cmd].name} ${dt.prompt}:` : 'Command:';
+    log(`${before} ${cmdText.trim()}`.trimEnd());
+    // lệnh của ứng dụng (zoom, layer, đo, lưu…) – chỉ khi chưa ở trong lệnh vẽ nào
+    if (!dt.cmd && !dt.ask && appCommand(cmdText.trim().toLowerCase())) { setCmdText(''); bump(0); return; }
     const ok = dt.submit(cmdText);
     if (ok || !cmdText.trim()) setCmdText('');
+  }
+
+  /** Lệnh gõ không thuộc nhóm vẽ/sửa. Trả về true nếu đã xử lý. */
+  function appCommand(c: string): boolean {
+    const vv = viewerRef.current;
+    switch (c) {
+      case 'z': case 'ze': case 'zoom': case 'za': vv?.zoomExtents(); return true;
+      case 'la': case 'layer': setPanel('layers'); return true;
+      case 'di': case 'dist': setMode('dist'); return true;
+      case 'aa': case 'area': setMode('area'); return true;
+      case 'li': case 'list': setAutoDraw(false); leaveDraw(); return true;
+      case 'save': case 'saveas': case 'qsave': case 'dxfout': setPanel('export'); return true;
+      case 'new': case 'qnew': newDrawing(); return true;
+      case 'open': pickFile(); return true;
+      case 're': case 'regen': vv?.requestRender(); return true;
+      case 'st': case 'style': { const dt = drawRef.current; if (dt) askTextHeight(dt, setCmdText); return true; }
+      default: return false;
+    }
+  }
+
+  /** Nút lệnh trên ribbon. */
+  function runCmd(c: Cmd) {
+    const vv = viewerRef.current, dt = drawRef.current;
+    if (!vv || !dt) return;
+    setAutoDraw(true);
+    if (vv.tool !== dt) enterDraw(true);
+    if (vv.tool !== dt) return;
+    setPanel(null);
+    setCmdText('');
+    log(`Command: ${CMDS[c].name}`);
+    if (c === 'erase') dt.eraseSelected();
+    else dt.start(c);
+  }
+
+  function switchSpace(i: number) {
+    const vv = viewerRef.current;
+    if (!vv) return;
+    if (drawMode) leaveDraw();
+    vv.setSpace(i);
+    toolRef.current?.clear();
+    bump(0);
+    saveViewState();
   }
 
   function exportDxf(withBase: boolean) {
@@ -696,8 +774,34 @@ export function App() {
   const draw = drawRef.current;
   const sketch = sketchRef.current;
 
+  const cadActions: CadActions = {
+    run: runCmd,
+    measure: (m) => setMode(m),
+    inspect: () => { setAutoDraw(false); leaveDraw(); toolRef.current?.setMode('inspect'); setPanel(null); },
+    newDrawing,
+    open: pickFile,
+    save: () => setPanel('export'),
+    close: closeDrawing,
+    undo: () => (drawMode ? draw?.undo() : tool?.undo()),
+    redo: () => draw?.redo(),
+    zoom: zoomBy,
+    zoomExtents: () => viewerRef.current?.zoomExtents(),
+    panel: (p) => togglePanel(p),
+    guide: () => { setPanel(null); setGuide(true); },
+    capture: shareImage,
+    theme: () => updateSettings({ dark: !settings.dark }),
+    textHeight: () => { if (draw) { if (viewerRef.current?.tool !== draw) enterDraw(true); askTextHeight(draw, setCmdText); } },
+    setLayer: (name) => {
+      if (!sketch || !draw) return;
+      sketch.curLayer = name;
+      if (draw.sel.size) sketch.setLayer([...draw.sel], name);
+      else sketch.touch();
+      bump(0);
+    },
+  };
+
   return (
-    <div class={'app' + (fine ? ' fine' : ' touch') + (drawing ? ' has-drawing' : '')}>
+    <div class={'app' + (fine ? ' fine' : ' touch') + (drawing ? ' has-drawing' : '') + (cad ? ' cad' : '')}>
       <div class={'viewer' + (mode !== 'inspect' || (drawMode && draw?.stage === 'pt') ? ' measuring' : '')} ref={hostRef} />
 
       {!drawing && (
@@ -716,7 +820,20 @@ export function App() {
 
       {drawing && v && (
         <>
-          <header class="topbar">
+          {cad && draw && (
+            <CadTop tool={draw} drawing={drawing} mode={mode} drawMode={drawMode} dark={settings.dark}
+              results={tool?.results.length ?? 0} a={cadActions} />
+          )}
+          {cad && draw && (
+            <CadBottomLive tool={draw} viewer={v} drawing={drawing} drawMode={drawMode} mode={mode} snapOn={settings.snapOn}
+              unitLabel={UNIT_LABEL[units.drawUnit]} text={cmdText} setText={setCmdText} onSubmit={submitCmd} log={logRef.current}
+              onSpace={switchSpace}
+              onSnap={() => updateSettings({ snapOn: !settings.snapOn })}
+              onOrtho={() => { draw.ortho = !draw.ortho; bump(0); }}
+              onChange={() => { v.requestRender(); bump(0); }} />
+          )}
+
+          {!cad && <header class="topbar">
             <button class="icon-btn" onClick={closeDrawing} aria-label="Về trang đầu" title="Về trang đầu"><IconHome /></button>
             <div class="title">
               <div class="fname" title={drawing.fileName}>{drawing.fileName}</div>
@@ -727,15 +844,15 @@ export function App() {
             </div>
             {drawing.spaces.length > 1 && (
               <select class="space-sel" value={v.spaceIdx} title="Model / Layout"
-                onChange={(e) => { if (drawMode) leaveDraw(); v.setSpace(+(e.target as HTMLSelectElement).value); tool?.clear(); bump(0); saveViewState(); }}>
+                onChange={(e) => switchSpace(+(e.target as HTMLSelectElement).value)}>
                 {drawing.spaces.map((s, i) => <option value={i}>{s.paper ? s.name : 'Model'}</option>)}
               </select>
             )}
             <button class="icon-btn" onClick={() => setPanel('search')} aria-label="Tìm chữ" title="Tìm chữ (Ctrl+F)"><IconSearch /></button>
             <button class="icon-btn" onClick={shareImage} aria-label="Chụp ảnh" title="Chụp ảnh màn hình"><IconCamera /></button>
-          </header>
+          </header>}
 
-          {drawMode && draw && (
+          {!cad && drawMode && draw && (
             <DrawBar
               tool={draw} drawing={drawing} fine={fine} snapOn={settings.snapOn}
               text={cmdText} setText={setCmdText} onSubmit={submitCmd}
@@ -760,13 +877,13 @@ export function App() {
 
           <StatusBar viewer={v} units={units} />
 
-          <div class="zoom-ctl">
+          {!cad && <div class="zoom-ctl">
             <button class="icon-btn" onClick={() => zoomBy(1.4)} aria-label="Phóng to" title="Phóng to (+)"><IconPlus /></button>
             <button class="icon-btn" onClick={() => zoomBy(1 / 1.4)} aria-label="Thu nhỏ" title="Thu nhỏ (−)"><IconMinus /></button>
             <button class="icon-btn" onClick={() => v.zoomExtents()} aria-label="Toàn bộ" title="Xem toàn bộ (F)"><IconFit /></button>
-          </div>
+          </div>}
 
-          <nav class="toolbar">
+          {!cad && <nav class="toolbar">
             <ToolBtn icon={<IconOpen />} label="Mở file" title="Mở file (Ctrl+O)" onClick={pickFile} />
             <ToolBtn icon={<IconRuler />} label="Đo" title="Đo (D)" active={!drawMode && mode !== 'inspect'}
               onClick={() => setMode(mode === 'inspect' || drawMode ? 'dist' : 'inspect')} />
@@ -779,7 +896,7 @@ export function App() {
             <ToolBtn icon={<IconSettings />} label="Cài đặt" cls="desk-only" active={panel === 'settings'}
               onClick={() => togglePanel('settings')} />
             <ToolBtn icon={<IconMore />} label="Thêm" active={panel === 'more'} onClick={() => togglePanel('more')} />
-          </nav>
+          </nav>}
         </>
       )}
 
@@ -919,7 +1036,12 @@ export function App() {
   );
 }
 
-/* =============================== Thành phần =============================== */
+/** Dòng lệnh + thanh trạng thái: cập nhật toạ độ theo chuột. */
+function CadBottomLive(p: Omit<Parameters<typeof CadBottom>[0], 'hover'>) {
+  useBus('view');
+  useBus('hover');
+  return <CadBottom {...p} hover={p.viewer.hover} />;
+}
 
 function ToolBtn(p: { icon: JSX.Element; label: string; onClick: () => void; active?: boolean; cls?: string; title?: string }) {
   return (
@@ -1616,7 +1738,12 @@ function About(p: { onClose: () => void; onShareApp: () => void; onGuide: () => 
           {!NATIVE && <button class="btn small" onClick={p.onShareApp}><IconSend /> Gửi cho bạn bè</button>}
         </div>
         <div class="news">
-          <h4>Có gì mới ở bản Pro 2.0</h4>
+          <h4>Có gì mới ở bản Pro 2.1</h4>
+          <ul>
+            <li><b>Giao diện máy tính kiểu AutoCAD</b>: ribbon Draw / Modify / Layers / Annotation / Utilities, cửa sổ dòng lệnh, tab Model / Layout, thanh trạng thái ORTHO – OSNAP, con trỏ chữ thập.</li>
+            <li>Thêm lệnh <b>POLYGON</b> (POL) và <b>FILLET</b> (F); gõ Z, LA, DI, AA, SAVE, NEW, OPEN ngay ở dòng lệnh.</li>
+          </ul>
+          <h4>Bản Pro 2.0</h4>
           <ul>
             <li><b>Vẽ bằng lệnh như AutoCAD</b>: LINE, PLINE, RECTANG, CIRCLE, ARC, TEXT, kích thước (DIM).</li>
             <li><b>Sửa</b>: MOVE, COPY, ROTATE, MIRROR, SCALE, OFFSET, TRIM, EXTEND, EXPLODE, ERASE; hoàn tác / làm lại.</li>
