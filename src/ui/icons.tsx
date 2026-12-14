@@ -62,3 +62,38 @@ export const IconEye = () => (
 export const IconHome = () => (
   <S><path d="m3 11 9-7 9 7" /><path d="M5 10v10h14V10" /></S>
 );
+export const IconPlus = () => (<S><path d="M12 5v14M5 12h14" /></S>);
+export const IconMinus = () => (<S><path d="M5 12h14" /></S>);
+export const IconDownload = () => (
+  <S><path d="M12 3v12M7.5 10.5 12 15l4.5-4.5" /><path d="M5 19h14" /></S>
+);
+export const IconHelp = () => (
+  <S><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17v.01" /></S>
+);
+export const IconKeyboard = () => (
+  <S><rect x="2.5" y="6" width="19" height="12" rx="2" /><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7 14h10" /></S>
+);
+export const IconCursor = () => (<S><path d="m5 3 14 7-6 2-2 6z" /></S>);
+export const IconDist = () => (
+  <S><path d="M4 17 20 7" /><path d="M3 14v6M21 4v6" /><circle cx="4" cy="17" r="1.6" /><circle cx="20" cy="7" r="1.6" /></S>
+);
+export const IconPath = () => (
+  <S><path d="M3 18 9 8l6 7 6-10" /><circle cx="3" cy="18" r="1.4" /><circle cx="9" cy="8" r="1.4" /><circle cx="15" cy="15" r="1.4" /><circle cx="21" cy="5" r="1.4" /></S>
+);
+export const IconArea = () => (
+  <S><path d="M4 6h11l5 7-6 7H6z" /><path d="M8 10l7 7M8 14l3 3M11 9l6 6" stroke-width="1.2" /></S>
+);
+export const IconAngle = () => (
+  <S><path d="M20 19H4l11-14" /><path d="M10 19a6 6 0 0 0-1.6-4.2" /></S>
+);
+export const IconRadius = () => (
+  <S><circle cx="12" cy="12" r="8.5" /><path d="M12 12l6-6" /><circle cx="12" cy="12" r="1.3" /></S>
+);
+export const IconPhone = () => (<S><rect x="7" y="2.5" width="10" height="19" rx="2.5" /><path d="M11 18.5h2" /></S>);
+export const IconMonitor = () => (<S><rect x="2.5" y="4" width="19" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></S>);
+export const IconSend = () => (<S><path d="M21 3 10 14" /><path d="M21 3 14 21l-4-7-7-4z" /></S>);
+export const IconFile = () => (<S><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /><path d="M14 3v6h6" /></S>);
+export const IconSpark = () => (<S><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18" /></S>);
+export const IconMagnet = () => (<S><path d="M6 3v8a6 6 0 0 0 12 0V3" /><path d="M6 7h4M14 7h4" /></S>);
+export const IconCopy = () => (<S><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></S>);
+export const IconCamera = () => (<S><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></S>);

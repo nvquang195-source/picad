@@ -44,14 +44,14 @@ function blobToBase64(b: Blob): Promise<string> {
   });
 }
 
-/** Chia sẻ ảnh chụp bản vẽ qua bảng chia sẻ của Android. */
-export async function nativeShareImage(blob: Blob, name: string): Promise<void> {
+/** Chia sẻ một file (ảnh, CSV…) qua bảng chia sẻ của Android. */
+export async function nativeShareFile(blob: Blob, name: string, title = 'Chia sẻ từ PiCAD'): Promise<void> {
   const [{ Filesystem, Directory }, { Share }] = await Promise.all([
     import('@capacitor/filesystem'),
     import('@capacitor/share'),
   ]);
   const r = await Filesystem.writeFile({ path: name, data: await blobToBase64(blob), directory: Directory.Cache });
-  await Share.share({ title: name, files: [r.uri], dialogTitle: 'Chia sẻ ảnh bản vẽ' });
+  await Share.share({ title: name, files: [r.uri], dialogTitle: title });
 }
 
 /** Nút Back của Android: trả về true nếu đã xử lý (đóng bảng, về trang đầu…). */

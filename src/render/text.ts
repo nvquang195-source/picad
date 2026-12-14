@@ -6,7 +6,7 @@ import type { Mat } from '../geometry/math';
 const F = 100;
 /** Tỉ lệ chiều cao chữ hoa / cỡ chữ của font không chân (Roboto ≈ 0.711). */
 const CAP = 0.711;
-export const FONT_FAMILY = "Roboto, 'Noto Sans', Arial, sans-serif";
+export const FONT_FAMILY = "Roboto, 'Be Vietnam Pro', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
 
 interface Cache {
   /** Các dòng sau khi xuống dòng tự động. */

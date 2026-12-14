@@ -1,14 +1,24 @@
 # PiCAD
 
-**Xem bản vẽ DWG/DXF và đo khoảng cách, diện tích, góc ngay trên điện thoại.**
+**Xem bản vẽ DWG/DXF và đo khoảng cách, diện tích, góc trên iPhone, Samsung/Android và máy tính.**
 
-Tác giả: **Nguyễn Văn Quang** · Phiên bản 1.0.0
+Tác giả: **Nguyễn Văn Quang** · Phiên bản 1.2.0
 
 PiCAD là ứng dụng web cài được như app (PWA). Mở một lần, cài lên màn hình chính, sau đó dùng được cả khi không có mạng. File bản vẽ được đọc ngay trên máy và **không gửi lên đâu cả**.
 
 ![Biểu tượng PiCAD](public/icons/icon-192.png)
 
 ![Ảnh màn hình: trang đầu, đo khoảng cách có kính lúp, đo diện tích, layout, giao diện sáng](docs/screenshots.png)
+
+---
+
+## Có gì mới ở bản 1.2
+- **Giao diện mới**: font Be Vietnam Pro, thanh đo gọn với biểu tượng, số đo to dễ đọc, thước tỉ lệ, đổi nhanh mm/cm/m, hướng dẫn 4 bước cho người mới.
+- **Không còn lỗi font**: tự nhận chữ TCVN3 (.VnTime), VNI và Unicode, kể cả khi bản vẽ gán font sai (vd. chữ TCVN3 nhưng style để Arial), bản vẽ cũ lưu bảng mã 1258, chữ có dấu tách rời.
+- **Dùng trên máy tính**: nhấp chuột để đo (không cần nút "Đặt điểm"), rê chuột thấy điểm bắt, chuột phải = kết thúc, lăn chuột phóng to, kéo thả file vào cửa sổ, phím tắt (D, P, A, G, R, Esc, Ctrl+Z, F…). Bảng Layer/Kết quả mở bên phải, không che bản vẽ.
+- **Kết quả đo**: đánh số, sao chép, **xuất Excel (CSV)**, chụp ảnh gửi Zalo.
+- Nút **Xem thử bản vẽ mẫu**, hướng dẫn cài cho iPhone/Samsung/máy tính, nút **Gửi PiCAD cho bạn bè**.
+- Cảnh báo khi mở link trong Zalo/Facebook (nên mở bằng Safari/Chrome để cài được app).
 
 ---
 
@@ -65,6 +75,9 @@ PiCAD là ứng dụng web cài được như app (PWA). Mở một lần, cài 
 - **Android (Chrome):** mở địa chỉ app → menu ⋮ → **Cài đặt ứng dụng** (hoặc *Thêm vào màn hình chính*).
 - **iPhone (Safari):** mở địa chỉ app → nút **Chia sẻ** → **Thêm vào MH chính**.
 
+- **Máy tính (Chrome/Edge):** mở địa chỉ app → biểu tượng **Cài đặt** ở cuối thanh địa chỉ. Hoặc chỉ cần mở trong trình duyệt và kéo thả file .dwg/.dxf vào.
+- Mở link nhận qua **Zalo/Facebook**: bấm ⋯ → **Mở bằng trình duyệt** trước, vì trình duyệt bên trong Zalo không cài được app.
+
 Mở app một lần khi có mạng là đủ. Sau đó app chạy được khi không có mạng, vì bộ đọc DWG khoảng 8 MB được lưu sẵn trong máy.
 
 ---
@@ -74,7 +87,7 @@ Mở app một lần khi có mạng là đủ. Sau đó app chạy được khi 
 Ngoài bản web, PiCAD còn có file **APK** để cài thẳng lên Android (8.0 trở lên). Bản APK chứa sẵn toàn bộ app, kể cả bộ đọc DWG, nên **không cần mạng** và cũng không cần đưa web lên đâu.
 
 **Cách cài:**
-1. Gửi file `PiCAD-1.0.0.apk` sang điện thoại (Zalo, Google Drive, cáp USB…).
+1. Gửi file `PiCAD-1.2.0.apk` sang điện thoại (Zalo, Google Drive, cáp USB…).
 2. Mở file đó. Nếu máy hỏi, cho phép **Cài ứng dụng không rõ nguồn gốc** với ứng dụng đang dùng để mở (Zalo, Files…).
 3. Nếu Google Play Protect cảnh báo “ứng dụng chưa được quét”, chọn **Chi tiết → Vẫn cài đặt**. Cảnh báo này xuất hiện vì app không tải từ CH Play.
 
@@ -82,6 +95,8 @@ Trong app Android:
 - Bấm vào file `.dwg` hoặc `.dxf` trong Zalo hay trình quản lý file → **Mở bằng PiCAD**. Hoặc dùng **Chia sẻ → PiCAD**.
 - Nút **Chụp ảnh** mở bảng chia sẻ của Android để gửi ngay qua Zalo, Messenger.
 - Nút **Back** sẽ lần lượt đóng bảng đang mở, rồi về trang đầu, rồi mới thoát app.
+
+Bản 1.2.0 được ký bằng cùng khoá với 1.0.0 nên **cài đè lên được, không mất dữ liệu**.
 
 **Build lại APK** (cần JDK 21 và Android SDK; xem thêm `capacitor.config.json` và thư mục `android/`):
 

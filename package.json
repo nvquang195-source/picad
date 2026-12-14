@@ -1,6 +1,6 @@
 {
   "name": "picad",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "PiCAD – xem bản vẽ DWG/DXF và đo trên điện thoại",
   "scripts": {
     "dev": "vite --host",
@@ -19,6 +19,7 @@
     "@capacitor/core": "^9.2.0",
     "@capacitor/filesystem": "^9.0.0",
     "@capacitor/share": "^9.0.2",
+    "@fontsource/be-vietnam-pro": "^5.3.1",
     "@fontsource/roboto": "^5.3.1",
     "@mlightcad/libredwg-web": "^0.9.11",
     "earcut": "^3.2.4",

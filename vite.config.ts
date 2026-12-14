@@ -18,13 +18,13 @@ export default defineConfig(({ mode }) => ({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
       injectManifest: {
-        globPatterns: ['**/*.{js,css,html,svg,png,wasm,woff2,webmanifest}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,wasm,woff2,webmanifest,dxf}'],
         maximumFileSizeToCacheInBytes: 16 * 1024 * 1024,
       },
       manifest: {
         name: 'PiCAD – Xem và đo bản vẽ CAD',
         short_name: 'PiCAD',
-        description: 'Xem bản vẽ DWG/DXF và đo khoảng cách, diện tích, góc trên điện thoại. Tác giả: Nguyễn Văn Quang.',
+        description: 'Xem bản vẽ DWG/DXF và đo khoảng cách, diện tích, góc trên điện thoại và máy tính. Tác giả: Nguyễn Văn Quang.',
         lang: 'vi',
         start_url: './',
         scope: './',

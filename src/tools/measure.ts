@@ -56,6 +56,8 @@ export class MeasureTool implements Tool {
   dark = true;
 
   allowDoubleTap = true;
+  /** Dùng chuột: nhấp là đặt điểm, con trỏ đi theo chuột. */
+  fine = false;
 
   constructor(private v: Viewer, private cb: MeasureCallbacks) {}
 
@@ -144,13 +146,54 @@ export class MeasureTool implements Tool {
       return;
     }
     this.cursor = this.snapAt(sx, sy);
-    if (this.quickPlace) this.place();
+    if (this.quickPlace || this.fine) this.place();
     this.v.requestRender();
     this.cb.onChange();
   }
 
+  /** Đang ở chế độ đặt điểm (khoảng cách, gấp khúc, diện tích, góc). */
+  get pointMode(): boolean {
+    return this.mode !== 'inspect' && this.mode !== 'radius' && !this.pickClosed;
+  }
+
+  onHover(sx: number, sy: number) {
+    if (!this.fine || !this.pointMode) return;
+    this.cursor = this.snapAt(sx, sy);
+    this.v.requestRender();
+    this.cb.onChange();
+  }
+
+  onHoverEnd() {
+    if (!this.fine || !this.cursor) return;
+    this.cursor = null;
+    this.v.requestRender();
+    this.cb.onChange();
+  }
+
+  /** Chuột phải / Enter: kết thúc phép đo nhiều điểm, hoặc huỷ các điểm đang đặt. */
+  onSecondary() {
+    this.enter();
+  }
+
+  enter() {
+    const n = this.points.length / 2;
+    if ((this.mode === 'path' && n >= 2) || (this.mode === 'area' && n >= 3)) this.finish();
+    else this.cancel();
+  }
+
+  /** Huỷ các điểm đang đặt dở (Esc). Trả về true nếu có gì để huỷ. */
+  cancel(): boolean {
+    const had = this.points.length > 0 || this.pickClosed;
+    this.points = [];
+    this.pickClosed = false;
+    if (!this.fine) this.cursor = null;
+    this.v.requestRender();
+    this.cb.onChange();
+    return had;
+  }
+
   onPointerDown(sx: number, sy: number): boolean {
-    if (!this.cursor || this.mode === 'inspect' || this.mode === 'radius') return false;
+    if (this.fine || !this.cursor || this.mode === 'inspect' || this.mode === 'radius') return false;
     const [cx, cy] = this.v.toScreen(this.cursor.x, this.cursor.y);
     if (Math.hypot(sx - cx, sy - (cy + HANDLE_OFFSET)) <= HANDLE_R + 10) {
       this.dragging = true;
@@ -172,7 +215,7 @@ export class MeasureTool implements Tool {
   }
 
   loupe() {
-    if (!this.cursor || this.mode === 'inspect' || this.mode === 'radius') return null;
+    if (this.fine || !this.cursor || this.mode === 'inspect' || this.mode === 'radius') return null;
     return { x: this.cursor.x, y: this.cursor.y };
   }
 
@@ -324,6 +367,11 @@ export class MeasureTool implements Tool {
       const [cx, cy] = v.toScreen(this.cursor.x, this.cursor.y);
       drawCrosshair(ctx, cx, cy, this.dark);
       if (this.cursor.type) drawSnapMarker(ctx, cx, cy, this.cursor.type);
+      if (this.fine) {
+        // máy tính: ghi tên kiểu bắt điểm cạnh con trỏ
+        if (this.cursor.type) drawTip(ctx, cx + 14, cy + 14, SNAP_LABEL[this.cursor.type], this.dark);
+        return;
+      }
       // tay cầm để kéo chỉnh điểm
       ctx.save();
       ctx.strokeStyle = '#4dabf7';
@@ -458,7 +506,7 @@ function arrow(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number
 
 export function drawLabel(ctx: CanvasRenderingContext2D, x: number, y: number, s: string, dark: boolean) {
   ctx.save();
-  ctx.font = '600 13px system-ui, -apple-system, Roboto, sans-serif';
+  ctx.font = "600 13px 'Be Vietnam Pro', system-ui, -apple-system, Roboto, sans-serif";
   const lines = s.split('\n');
   const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 12;
   const h = lines.length * 16 + 6;
@@ -474,6 +522,20 @@ export function drawLabel(ctx: CanvasRenderingContext2D, x: number, y: number, s
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   lines.forEach((l, i) => ctx.fillText(l, x, by + 4 + i * 16));
+  ctx.restore();
+}
+
+function drawTip(ctx: CanvasRenderingContext2D, x: number, y: number, s: string, dark: boolean) {
+  ctx.save();
+  ctx.font = "600 12px 'Be Vietnam Pro', system-ui, -apple-system, sans-serif";
+  const w = ctx.measureText(s).width + 12;
+  ctx.fillStyle = dark ? 'rgba(57,211,83,0.92)' : 'rgba(25,135,60,0.92)';
+  ctx.beginPath();
+  ctx.roundRect?.(x, y, w, 20, 5) ?? ctx.rect(x, y, w, 20);
+  ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(s, x + 6, y + 10.5);
   ctx.restore();
 }
 

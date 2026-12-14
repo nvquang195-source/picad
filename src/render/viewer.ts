@@ -25,6 +25,14 @@ export interface Tool {
   drawLoupe?(ctx: CanvasRenderingContext2D, v: Viewer, map: (x: number, y: number) => [number, number]): void;
   /** Có cho chạm đúp để xem toàn bộ không. */
   allowDoubleTap?: boolean;
+  /** true khi đang dùng chuột (máy tính): đặt điểm bằng cú nhấp, không cần tay cầm/kính lúp. */
+  fine?: boolean;
+  /** Chuột di chuyển (không bấm). */
+  onHover?(sx: number, sy: number): void;
+  /** Chuột rời khỏi bản vẽ. */
+  onHoverEnd?(): void;
+  /** Nhấp chuột phải: kết thúc/huỷ như phím Enter trong CAD. */
+  onSecondary?(sx: number, sy: number): void;
 }
 
 interface TextNode { minX: number; minY: number; maxX: number; maxY: number; t: TextItem }
@@ -59,6 +67,11 @@ export class Viewer {
   cx = 0; cy = 0; s = 1;
   /** Phần màn hình bị thanh trên / dưới che (px), để "xem toàn bộ" căn giữa vùng còn lại. */
   insets = { top: 0, bottom: 0 };
+  /** Đang dùng chuột. */
+  fine = false;
+  /** Toạ độ bản vẽ dưới con trỏ chuột (máy tính). */
+  hover: [number, number] | null = null;
+  onHoverChange?: () => void;
 
   tool: Tool | null = null;
   highlight = -1;
@@ -265,10 +278,18 @@ export class Viewer {
     };
 
     el.addEventListener('pointerdown', (e) => {
-      el.setPointerCapture(e.pointerId);
       const [x, y] = pos(e);
+      const mouse = e.pointerType === 'mouse';
+      if (this.tool) this.tool.fine = mouse;
+      this.fine = mouse;
+      if (mouse && e.button === 2) {
+        this.tool?.onSecondary?.(x, y);
+        return;
+      }
+      el.setPointerCapture(e.pointerId);
       let toolGrab = false;
-      if (pointers.size === 0 && this.tool?.onPointerDown) toolGrab = this.tool.onPointerDown(x, y);
+      // chuột giữa luôn là kéo bản vẽ
+      if (pointers.size === 0 && this.tool?.onPointerDown && !(mouse && e.button === 1)) toolGrab = this.tool.onPointerDown(x, y);
       pointers.set(e.pointerId, { x, y, x0: x, y0: y, t0: performance.now(), tool: toolGrab });
       if (pointers.size === 1) moved = false;
       if (pointers.size === 2) {
@@ -281,8 +302,15 @@ export class Viewer {
 
     el.addEventListener('pointermove', (e) => {
       const p = pointers.get(e.pointerId);
-      if (!p) return;
       const [x, y] = pos(e);
+      if (!p) {
+        if (e.pointerType === 'mouse') {
+          this.hover = this.toWorld(x, y);
+          this.tool?.onHover?.(x, y);
+          this.onHoverChange?.();
+        }
+        return;
+      }
       const dx = x - p.x, dy = y - p.y;
       p.x = x; p.y = y;
       if (Math.hypot(x - p.x0, y - p.y0) > 8) moved = true;
@@ -335,6 +363,14 @@ export class Viewer {
       this.endInteract();
     }, { passive: false });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
+    el.addEventListener('pointerleave', (e) => {
+      if (e.pointerType !== 'mouse' || pointers.size) return;
+      this.hover = null;
+      this.tool?.onHoverEnd?.();
+      this.onHoverChange?.();
+    });
+    // Safari iPhone: chặn phóng to cả trang khi chụm 2 ngón
+    for (const ev of ['gesturestart', 'gesturechange']) el.addEventListener(ev, (e) => e.preventDefault());
   }
 
   private beginInteract() {

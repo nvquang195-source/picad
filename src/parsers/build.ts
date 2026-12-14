@@ -16,7 +16,7 @@ import {
   scale, scaleOf, sweepOf, translate, type Mat,
 } from '../geometry/math';
 import { parseMText, plainText, runsToString } from '../text/mtext';
-import { encOfFont, type VnEnc } from '../text/vn';
+import { encOfFont, setSourceCodepage, type VnEnc } from '../text/vn';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
@@ -26,6 +26,8 @@ export interface BuildOptions {
   vnEnc?: 'auto' | VnEnc;
   /** Số đoạn thẳng tối đa cho mẫu hatch trong một đối tượng. */
   hatchLimit?: number;
+  /** File đời cũ (trước 2007): chữ lưu theo codepage này, ví dụ ANSI_1258. */
+  legacyCodepage?: string;
 }
 
 interface Ctx {
@@ -229,6 +231,8 @@ export class DrawingBuilder {
       let enc = encOfFont(s.font);
       if (enc === 'none') enc = encOfFont(s.extendedFont);
       if (enc === 'none') enc = encOfFont(s.name);
+      // font không rõ bảng mã (Arial, romans.shx…): tự đoán theo nội dung chữ
+      if (enc === 'none') enc = 'detect';
       this.styles.set(String(s.name).toLowerCase(), { enc, wf: num(s.widthFactor, 1) || 1, h: num(s.fixedTextHeight) });
       void font;
     }
@@ -268,7 +272,7 @@ export class DrawingBuilder {
   }
 
   styleOf(name: Any): Style {
-    return this.styles.get(String(name ?? 'standard').toLowerCase()) ?? { enc: 'none', wf: 1, h: 0 };
+    return this.styles.get(String(name ?? 'standard').toLowerCase()) ?? { enc: 'detect', wf: 1, h: 0 };
   }
 
   encFor(style: Style): VnEnc {
@@ -830,7 +834,7 @@ export class DrawingBuilder {
     if (type === 'DIMENSION') {
       p = {};
       if (typeof e.measurement === 'number') p.meas = e.measurement;
-      if (e.text && e.text !== '<>') p.text = plainText(String(e.text).replace(/\\P/g, ' '), 'none');
+      if (e.text && e.text !== '<>') p.text = plainText(String(e.text).replace(/\\P/g, ' '), this.vnEnc === 'auto' ? 'detect' : this.vnEnc);
       p.dimt = num(e.dimensionType) & 7;
     }
     const ent = ctx.ent >= 0 ? ctx.ent : this.newEnt(ctx, type, layer, p);
@@ -1255,8 +1259,10 @@ function isPaperViewport(e: Any): boolean {
 
 export function buildDrawing(db: Any, fileName: string, format: 'DWG' | 'DXF', opts: BuildOptions = {}): Drawing {
   const t0 = Date.now();
+  setSourceCodepage(opts.legacyCodepage);
   const b = new DrawingBuilder(db, opts);
   const spaces = b.buildSpaces();
+  setSourceCodepage(null);
   const skippedTotal = Object.values(b.skipped).reduce((s, v) => s + v, 0);
   if (skippedTotal) {
     b.warnings.unshift(

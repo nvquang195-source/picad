@@ -114,9 +114,9 @@ export function parseMText(raw: string, baseH: number, enc: VnEnc): TextRun[][] 
           flush();
           const name = arg.split('|')[0];
           const e = encOfFont(name);
-          // font Unicode thường (Arial, Times New Roman) → không đổi mã;
+          // font thường (Arial, Times New Roman) → tự đoán (thường là Unicode);
           // nếu không nhận ra font thì giữ mã đang dùng.
-          st.enc = e !== 'none' ? e : isKnownUnicodeFont(name) ? 'none' : st.enc;
+          st.enc = e !== 'none' ? e : isKnownUnicodeFont(name) ? 'detect' : st.enc;
           break;
         }
         case 'H': {

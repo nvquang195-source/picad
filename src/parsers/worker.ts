@@ -74,7 +74,10 @@ self.onmessage = async (ev: MessageEvent<LoadRequest>) => {
       try { lib.dwg_free(dwg); } catch { /* bỏ qua */ }
     }
     post({ id, type: 'progress', stage: 'Đang dựng hình…' });
-    const drawing = buildDrawing(db, name, dxf ? 'DXF' : 'DWG', opts);
+    // file trước 2007 lưu chữ theo codepage Windows (ví dụ ANSI_1258 tiếng Việt)
+    const legacy = ['R13', 'R14', '2000', '2004'].includes(version);
+    const legacyCodepage = legacy ? String(db?.header?.DWGCODEPAGE ?? '') : undefined;
+    const drawing = buildDrawing(db, name, dxf ? 'DXF' : 'DWG', { ...opts, legacyCodepage });
     drawing.version = version;
     const transfer: Transferable[] = [];
     for (const s of drawing.spaces) {
