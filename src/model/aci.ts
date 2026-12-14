@@ -62,6 +62,13 @@ function adapt(c: number, darkBg: boolean): number {
   return (Math.round(r * k) << 16) | (Math.round(g * k) << 8) | Math.round(b * k);
 }
 
+/** Số bút 1..7 nếu màu là một trong bảy màu chuẩn (đỏ, vàng, lục, lam nhạt, lam, tím, trắng/đen); 0 = màu khác. */
+export function penIndex(c: number): number {
+  if (c === FG_COLOR || c === 0xffffff || c === 0) return 7;
+  for (let i = 1; i <= 6; i++) if (ACI[i] === c) return i;
+  return 0;
+}
+
 export function cssColor(c: number, darkBg: boolean): string {
   if (c === FG_COLOR) return darkBg ? '#ffffff' : '#000000';
   return '#' + adapt(c, darkBg).toString(16).padStart(6, '0');

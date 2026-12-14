@@ -141,7 +141,7 @@ function fakeTool() {
   const sk = new Sketch();
   sk.textH = 250;
   const v: any = {
-    s: 1, spaceIdx: 0, drawing: { layers: [{ name: '0', color: 0 }] }, layerVisible: [true],
+    s: 1, spaceIdx: 0, drawing: { layers: [{ name: '0', color: 0 }] }, layerVisible: [true], layerLocked: [false], entLocked: () => false,
     space: { prims: buildPrims([]), ents: [], batches: [], texts: [] }, requestRender() {}, snapIndex: () => null, baseIndex: () => null,
     entVisible: () => true, W: 1000, H: 800,
     toWorld: (x: number, y: number) => [x, y], toScreen: (x: number, y: number) => [x, y], extents: () => null,

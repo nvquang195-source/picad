@@ -228,3 +228,7 @@ export const IconDimStyle = () => (
 export const IconPolar = () => (
   <S><path d="M4 20h16M4 20 18 6" /><path d="M12 20a8 8 0 0 0-2.300-5.700" /></S>
 );
+
+/** Biểu tượng tạo nhanh từ một hay nhiều đường path. */
+export const pathIcon = (...d: string[]) => () => <S>{d.map((x) => <path d={x} />)}</S>;
+export const IconCmd = pathIcon('M5 7l5 5-5 5', 'M12 17h7');

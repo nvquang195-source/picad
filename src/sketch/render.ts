@@ -138,9 +138,11 @@ export interface SketchDrawOpts {
   hot?: number;
   /** Vùng đang nhìn (toạ độ bản vẽ) – bỏ qua đối tượng nằm ngoài. */
   view?: Bounds;
+  /** Bề dày nét (px CSS) theo màu – dùng khi in theo bảng nét bút. */
+  widthOf?(color: number): number;
 }
 
-interface Bucket { css: string; lt: string; paths: Shape[]; fills: Shape[] }
+interface Bucket { css: string; lt: string; w: number; paths: Shape[]; fills: Shape[] }
 
 const textItems = new WeakMap<Shape, TextItem>();
 
@@ -187,7 +189,7 @@ export function drawSketch(ctx: CanvasRenderingContext2D, ents: SEnt[], map: Map
     if (s.t === 'text') { texts.push(textItem(s, color)); return; }
     const key = css + '|' + lt;
     let b = buckets.get(key);
-    if (!b) buckets.set(key, (b = { css, lt, paths: [], fills: [] }));
+    if (!b) buckets.set(key, (b = { css, lt, w: o.widthOf ? o.widthOf(color) : 1.2, paths: [], fills: [] }));
     if (s.t === 'fill') b.fills.push(s);
     else {
       b.paths.push(s);
@@ -228,6 +230,7 @@ export function drawSketch(ctx: CanvasRenderingContext2D, ents: SEnt[], map: Map
     }
     if (b.paths.length) {
       ctx.setLineDash(LINETYPES[b.lt] ?? []);
+      ctx.lineWidth = b.w;
       ctx.beginPath();
       for (const s of b.paths) pathShape(ctx, s, map, scale);
       ctx.stroke();

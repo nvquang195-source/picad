@@ -20,6 +20,10 @@ export interface LayerInfo {
   color: number;
   off: boolean;
   frozen: boolean;
+  /** Khoá: vẫn hiện và bắt điểm được nhưng không chọn / sửa được. */
+  locked?: boolean;
+  /** Màu gốc trong file (chỉ có khi người dùng đã đổi màu layer). */
+  color0?: number;
 }
 
 /** Một lô hình học cùng layer và cùng màu, để vẽ bằng một lệnh WebGL. */

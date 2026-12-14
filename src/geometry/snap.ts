@@ -9,7 +9,7 @@ import {
   angleOnArc, arcArc, closestOnArc, closestOnSeg, perpFoot, segArc, segSeg, sweepOf, type Arc, type P,
 } from './math';
 
-export type SnapType = 'end' | 'mid' | 'center' | 'quad' | 'int' | 'perp' | 'near' | 'node' | 'ins';
+export type SnapType = 'end' | 'mid' | 'center' | 'quad' | 'int' | 'perp' | 'tan' | 'near' | 'node' | 'ins';
 
 export interface SnapResult {
   x: number;
@@ -82,7 +82,7 @@ export interface SnapOptions {
   visible: (ent: number) => boolean;
 }
 
-const PRIORITY: Record<SnapType, number> = { end: 0, int: 0, center: 1, mid: 1, quad: 1, node: 0, ins: 2, perp: 3, near: 5 };
+const PRIORITY: Record<SnapType, number> = { end: 0, int: 0, center: 1, mid: 1, quad: 1, node: 0, ins: 2, perp: 3, tan: 3, near: 5 };
 
 /** Một nguồn hình học để bắt điểm (bản vẽ gốc, hoặc các đối tượng vẽ thêm). */
 export interface SnapSource {
@@ -175,6 +175,14 @@ export function findSnapIn(sources: SnapSource[], x: number, y: number, o: Omit<
           const ang = Math.atan2(o.from[1] - a.cy, o.from[0] - a.cx);
           for (const t of [ang, ang + Math.PI]) {
             if (angleOnArc(t, a.a0, a.a1)) consider(a.cx + a.r * Math.cos(t), a.cy + a.r * Math.sin(t), 'perp', ent);
+          }
+          // tiếp tuyến kẻ từ điểm trước tới cung / đường tròn
+          const dc = Math.hypot(o.from[0] - a.cx, o.from[1] - a.cy);
+          if (dc > a.r * (1 + 1e-9)) {
+            const b = Math.acos(a.r / dc);
+            for (const t of [ang + b, ang - b]) {
+              if (angleOnArc(t, a.a0, a.a1)) consider(a.cx + a.r * Math.cos(t), a.cy + a.r * Math.sin(t), 'tan', ent);
+            }
           }
         }
       } else {

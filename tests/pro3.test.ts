@@ -35,7 +35,7 @@ function baseTool(d: Drawing | null) {
   sk.baseN = sp.ents.length;
   const layers = d?.layers ?? [{ name: '0', color: 0 }];
   const v: any = {
-    s: 1, spaceIdx: 0, drawing: { layers }, layerVisible: layers.map(() => true), space: sp, W: 1000, H: 800,
+    s: 1, spaceIdx: 0, drawing: { layers }, layerVisible: layers.map(() => true), layerLocked: layers.map(() => false), entLocked: (e: number) => v.layerLocked[sp.ents[e]?.layer] === true, space: sp, W: 1000, H: 800,
     requestRender() {}, snapIndex: () => idx, baseIndex: () => bi, entVisible: (e: number) => !sk.hidden.has(e),
     toWorld: (x: number, y: number) => [x, y], toScreen: (x: number, y: number) => [x, y], extents: () => sp.bounds,
   };
@@ -257,7 +257,7 @@ describe('lệnh sửa nâng cao', () => {
     t.onTap(5000, 5000);        // ngoài mọi vùng
     expect(sk.ents.length).toBe(4);
     t.submit('p');              // đổi mẫu
-    expect(t.hatchPat).toBe('ansi37');
+    expect(t.hatchPat).toBe('ansi32');
     t.submit('v');              // tự vẽ đường bao
     t.submit('#0,1000'); t.submit('#500,1000'); t.submit('#500,1500');
     t.submit('');
@@ -433,5 +433,42 @@ describe('in PDF', () => {
     // mỗi dòng trong bảng xref trỏ đúng vào "n 0 obj"
     const rows = txt.slice(xref).split('\n').slice(3, 3 + 5);
     rows.forEach((row, i) => expect(txt.slice(Number(row.slice(0, 10)), Number(row.slice(0, 10)) + 7)).toBe(`${i + 1} 0 obj`));
+  });
+});
+
+describe('3.2 – trợ giúp đặt điểm', () => {
+  it('FROM, M2P và bắt tiếp tuyến', () => {
+    const { t, sk } = baseTool(null);
+    t.submit('l');
+    t.submit('from'); t.submit('100,100'); t.submit('50,0');
+    t.submit('0,10');
+    t.enter();
+    expect(sk.ents[0].shape).toMatchObject({ t: 'line', x1: 150, y1: 100, x2: 150, y2: 110 });
+    t.exit();
+    t.submit('c');
+    t.submit('m2p'); t.submit('0,0'); t.submit('10,20'); t.submit('5');
+    expect(sk.ents[1].shape).toMatchObject({ t: 'circle', cx: 5, cy: 10, r: 5 });
+    t.exit();
+    // tiếp tuyến: từ (100,0) tới đường tròn tâm (0,0) bán kính 50
+    sk.add([{ t: 'circle', cx: 0, cy: 0, r: 50 }]);
+    t.submit('l'); t.submit('#100,0'); t.submit('tan');
+    const r = t.snapAt(26, 44);
+    expect(r.type).toBe('tan');
+    expect(r.x).toBeCloseTo(25, 6);
+    expect(r.y).toBeCloseTo(Math.sqrt(1875), 6);
+  });
+
+  it('Object snap tracking: dóng ngang và đứng từ hai điểm', () => {
+    const { t, sk } = baseTool(null);
+    sk.add([{ t: 'line', x1: 0, y1: 0, x2: 100, y2: 0 }, { t: 'line', x1: 300, y1: 200, x2: 300, y2: 400 }]);
+    t.acqDelay = 0;
+    t.submit('l');
+    t.snapAt(100, 1); t.snapAt(100, 0);          // ghi nhớ mút (100,0)
+    t.snapAt(300, 201); t.snapAt(300, 200);      // ghi nhớ mút (300,200)
+    const r = t.snapAt(103, 197);                // gần giao của đường đứng qua (100,0) và đường ngang qua (300,200)
+    expect([r.x, r.y]).toEqual([100, 200]);
+    t.otrack = false;
+    const q = t.snapAt(103, 197);
+    expect([q.x, q.y]).toEqual([103, 197]);
   });
 });

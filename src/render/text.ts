@@ -92,6 +92,8 @@ export interface TextDrawOpts {
   /** Không vẽ chữ nhỏ hơn số px này. */
   minPx: number;
   highlight?: number;
+  /** Màu hiển thị theo layer (khi người dùng đã đổi màu layer). */
+  colorOf?: (layer: number, color: number) => number;
 }
 
 /**
@@ -132,7 +134,7 @@ export function drawTexts(ctx: CanvasRenderingContext2D, items: TextItem[], T: M
     } else {
       y0 = it.va === 0 ? 0 : it.va === 1 ? -0.3 * F : it.va === 2 ? F / 2 : F;
     }
-    const base = cssColor(it.color, o.dark);
+    const base = cssColor(o.colorOf ? o.colorOf(it.layer, it.color) : it.color, o.dark);
     for (let i = 0; i < n; i++) {
       const w = L.widths[i];
       let x = it.ha === 0 ? 0 : it.ha === 1 ? -w / 2 : -w;

@@ -148,7 +148,8 @@ export class BaseIndex {
       if (anyColor === undefined && color !== undefined) { anyColor = color; if (bs.length) colorLayer = sp.batches[bs[0]].layer; }
     }
     const layer = this.layerName(first.layer);
-    const layerColor = this.layers[colorLayer]?.color;
+    const L = this.layers[colorLayer];
+    const layerColor = L?.color0 ?? L?.color;
     if (unit.length === 1 && items.length === 1) {
       const it = items[0];
       const p: Proto = { layer, shape: it.s };

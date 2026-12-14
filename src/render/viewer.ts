@@ -72,12 +72,15 @@ export class Viewer {
   drawing: Drawing | null = null;
   spaceIdx = 0;
   layerVisible: boolean[] = [];
+  layerLocked: boolean[] = [];
   dark = true;
   boldLines = false;
+  /** Khi in: bề dày nét (px thiết bị) theo màu – null = đều nét. */
+  penPx: ((color: number) => number) | null = null;
   /** Vẽ chữ (có thể tắt để tăng tốc). */
   showText = true;
   /** Đang dựng ảnh để in: bỏ lớp công cụ, tô sáng, kính lúp. */
-  private printing = false;
+  printing = false;
   /** Nền đen tuyệt đối (thay cho xám đậm) khi dùng nền tối. */
   black = false;
 
@@ -147,6 +150,7 @@ export class Viewer {
     this.highlight = -1;
     this.hlGeom = null;
     this.layerVisible = d ? d.layers.map((l) => !l.off && !l.frozen) : [];
+    this.layerLocked = d ? d.layers.map((l) => !!l.locked) : [];
     if (d) this.zoomExtents();
     this.requestRender();
   }
@@ -263,6 +267,27 @@ export class Viewer {
     const e = sp.ents[ent];
     return !e || this.layerVisible[e.layer] !== false;
   };
+
+  /** Đối tượng của bản vẽ gốc có nằm trên layer bị khoá không. */
+  entLocked = (ent: number): boolean => {
+    const e = this.space?.ents[ent];
+    return !!e && this.layerLocked[e.layer] === true;
+  };
+
+  /** Màu hiển thị: đối tượng theo màu layer sẽ đổi theo khi người dùng đổi màu layer. */
+  layerCol = (layer: number, color: number): number => {
+    const l = this.drawing?.layers[layer];
+    return l && l.color0 !== undefined && color === l.color0 ? l.color : color;
+  };
+
+  /** Đổi màu layer. */
+  setLayerColor(i: number, color: number) {
+    const l = this.drawing?.layers[i];
+    if (!l) return;
+    if (l.color0 === undefined) l.color0 = l.color;
+    l.color = color;
+    this.requestRender();
+  }
 
   setHighlight(ent: number) {
     this.highlight = ent;
@@ -554,7 +579,7 @@ export class Viewer {
         const [x1, y0] = this.toWorld(this.W, this.H);
         let items = g.texts.search({ minX: x0, minY: y0, maxX: x1, maxY: y1 }).map((n) => n.t);
         if (this.spaceIdx === 0 && this.hidden.size) items = items.filter((t) => !this.hidden.has(t.ent));
-        drawTexts(ctx, items, this.T, this.dpr, { dark: this.dark, layerVisible: this.layerVisible, minPx: 2.5, highlight: this.highlight });
+        drawTexts(ctx, items, this.T, this.dpr, { dark: this.dark, layerVisible: this.layerVisible, minPx: 2.5, highlight: this.highlight, colorOf: this.layerCol });
         if (sp.paper) this.drawViewportTexts(sp);
         this.lastTextCost = performance.now() - t0;
       }
@@ -598,14 +623,15 @@ export class Viewer {
     const offs: [number, number][] = this.boldLines ? [[0, 0], [1, 0], [0, 1]] : [[0, 0]];
     for (const b of batches) {
       if (this.layerVisible[b.layer] === false) continue;
-      const [r, g, bl] = rgbFloat(b.color, this.dark);
+      const [r, g, bl] = rgbFloat(this.layerCol(b.layer, b.color), this.dark);
       R.setColor(r, g, bl);
       if (b.triBuf) {
         R.setTransform(L, B);
         R.drawBuffer(b.triBuf, gl.TRIANGLES, b.triCount);
       }
       if (b.lineBuf) {
-        for (const [ox, oy] of offs) {
+        const po = this.printing && this.penPx ? penOffsets(this.penPx(this.layerCol(b.layer, b.color))) : offs;
+        for (const [ox, oy] of po) {
           R.setTransform(L, [B[0] + (ox * 2) / vw, B[1] + (oy * 2) / vh]);
           R.drawBuffer(b.lineBuf, gl.LINES, b.lineCount);
         }
@@ -663,7 +689,7 @@ export class Viewer {
       ctx.beginPath();
       ctx.rect(sx0 * this.dpr, sy0 * this.dpr, (sx1 - sx0) * this.dpr, (sy1 - sy0) * this.dpr);
       ctx.clip();
-      drawTexts(ctx, items, M, this.dpr, { dark: this.dark, layerVisible: this.layerVisible, minPx: 2.5 });
+      drawTexts(ctx, items, M, this.dpr, { dark: this.dark, layerVisible: this.layerVisible, minPx: 2.5, colorOf: this.layerCol });
       ctx.restore();
     }
     void ms;
@@ -781,13 +807,14 @@ export class Viewer {
    * `b` là vùng (toạ độ bản vẽ) ứng với cả ảnh; ảnh rộng pxW × pxH điểm; `k` = bề dày nét (điểm ảnh).
    * `each` được gọi lần lượt với từng mảnh (canvas dùng lại – phải đọc ngay).
    */
-  renderTiles(b: Bounds, pxW: number, pxH: number, k: number, tile: number, each: (c: HTMLCanvasElement, x: number, y: number, w: number, h: number) => void) {
+  renderTiles(b: Bounds, pxW: number, pxH: number, k: number, tile: number, each: (c: HTMLCanvasElement, x: number, y: number, w: number, h: number) => void, penPx: ((color: number) => number) | null = null) {
     const keep = { W: this.W, H: this.H, dpr: this.dpr, cx: this.cx, cy: this.cy, s: this.s, dark: this.dark, bold: this.boldLines, hl: this.highlight, layerDark: this.layer?.dark ?? this.dark };
     const out = document.createElement('canvas');
     const octx = out.getContext('2d')!;
     const sc = pxW / (b.maxX - b.minX);
     try {
       this.printing = true;
+      this.penPx = penPx;
       this.dark = false;
       if (this.layer) this.layer.dark = false;
       this.boldLines = k >= 2;
@@ -814,6 +841,7 @@ export class Viewer {
       }
     } finally {
       this.printing = false;
+      this.penPx = null;
       this.dark = keep.dark;
       if (this.layer) this.layer.dark = keep.layerDark;
       this.boldLines = keep.bold;
@@ -839,4 +867,21 @@ export class Viewer {
     x.fillText('PiCAD', c.width - 8 * this.dpr, c.height - 8 * this.dpr);
     return new Promise((res) => c.toBlob((b) => res(b), 'image/png'));
   }
+}
+
+const penCache = new Map<number, [number, number][]>();
+/** Các độ lệch (px) để vẽ một nét dày `w` px bằng nhiều nét mảnh xếp thành hình tròn. */
+function penOffsets(w: number): [number, number][] {
+  const n = Math.max(1, Math.min(24, Math.round(w)));
+  let o = penCache.get(n);
+  if (o) return o;
+  o = [];
+  const r = (n - 1) / 2;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = i - r, y = j - r;
+    if (x * x + y * y <= r * r + 0.3) o.push([x, y]);
+  }
+  if (!o.length) o.push([0, 0]);
+  penCache.set(n, o);
+  return o;
 }

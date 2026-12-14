@@ -20,7 +20,7 @@ import {
 import { Sketch, type SketchData } from '../sketch/model';
 import { CMDS, DrawTool, SketchView, niceNum, type Clip, type Cmd } from '../sketch/tool';
 import { plotPdf, type PlotOptions } from '../export/pdf';
-import { DimStylePanel, PLOT_DEFAULT, PlotPanel, PropsPanel, type PlotState } from './PropsPanel';
+import { DimStylePanel, PLOT_DEFAULT, PlotPanel, PropsPanel, STD_COLORS, type PlotState } from './PropsPanel';
 import { blankDxf, extractSketch, writeDxf } from '../sketch/dxf';
 import { DrawBar, NewLayerForm } from './DrawBar';
 import { CadBottom, CadTop, askTextHeight, type CadActions } from './CadShell';
@@ -54,6 +54,28 @@ export interface Settings {
   ortho: boolean;
   polar: boolean;
   polarStep: number;
+  /** Object snap tracking (F11). */
+  otrack: boolean;
+  /** Lưới (F7), bắt vào lưới (F9), bước lưới (0 = tự động). */
+  grid: boolean;
+  gridSnap: boolean;
+  gridStep: number;
+  /** Dynamic input (F12): hiện chữ đang gõ cạnh con trỏ. */
+  dyn: boolean;
+  /** Chuột phải mở menu (false = chuột phải là Enter). */
+  rightMenu: boolean;
+  /** Lệnh tắt riêng, mỗi dòng "tắt=lệnh". */
+  aliases: string;
+}
+
+/** Đọc bảng lệnh tắt riêng: mỗi dòng "CC=COPY" (chấp nhận cả kiểu acad.pgp "CC, *COPY"). */
+export function parseAliases(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of (text || '').split(/\n/)) {
+    const m = line.replace(/;.*$/, '').match(/^\s*([^\s=,]+)\s*[=,]\s*\*?\s*(\S+)\s*$/);
+    if (m) out[m[1].toLowerCase()] = m[2].toLowerCase();
+  }
+  return out;
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -75,10 +97,17 @@ const DEFAULT_SETTINGS: Settings = {
   ortho: false,
   polar: true,
   polarStep: 90,
+  otrack: true,
+  grid: false,
+  gridSnap: false,
+  gridStep: 0,
+  dyn: true,
+  rightMenu: false,
+  aliases: '',
 };
 
 type Panel = 'layers' | 'search' | 'settings' | 'about' | 'results' | 'more' | 'install' | 'shortcuts' | 'export' | 'newlayer'
-  | 'props' | 'dimstyle' | 'plot' | null;
+  | 'props' | 'dimstyle' | 'plot' | 'qselect' | null;
 
 interface CurrentFile { id: string; name: string; data: ArrayBuffer }
 
@@ -115,11 +144,21 @@ export function App() {
   const sketchTimer = useRef(0);
   const [drawMode, setDrawMode] = useState(false);
   const [cmdText, setCmdText] = useState('');
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [tabs, setTabs] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    const dt = drawRef.current;
+    if (dt && dt.typed !== cmdText) { dt.typed = cmdText; viewerRef.current?.requestRender(); }
+  }, [cmdText]);
   /** Nội dung điền sẵn mà lệnh vừa yêu cầu (sửa chữ, ARRAY…) – để không bị xoá sau khi gửi lệnh. */
   const askSeed = useRef<string | null>(null);
   /** Bảng thuộc tính (máy tính: bảng nổi bên phải). */
   const [propsOpen, setPropsOpen] = useState(false);
-  const [plot, setPlot] = useState<PlotState>(PLOT_DEFAULT);
+  const [plot, setPlot] = useState<PlotState>(() => {
+    try { const q = JSON.parse(localStorage.getItem('picad.pens') || 'null'); if (q && Array.isArray(q.pens) && q.pens.length === 8) return { ...PLOT_DEFAULT, usePens: !!q.usePens, pens: q.pens.map(Number) }; } catch { /* bỏ qua */ }
+    return PLOT_DEFAULT;
+  });
+  useEffect(() => { try { localStorage.setItem('picad.pens', JSON.stringify({ usePens: !!plot.usePens, pens: plot.pens ?? null })); } catch { /* bỏ qua */ } }, [plot.usePens, plot.pens]);
   const [plotBusy, setPlotBusy] = useState(false);
   const fileRef = useRef<CurrentFile | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -287,6 +326,8 @@ export function App() {
       onMessage: (m) => { if (!cadRef.current) log(m); showToast(m); },
       onAskText: (init) => { askSeed.current = init; setCmdText(init); },
       onClip: (c) => { putKV('clip', c); },
+      onLayers: () => { saveViewState(); bump(0); },
+      onMenu: (x, y) => { const r = v.glCanvas.getBoundingClientRect(); setMenu({ x: x + r.left, y: y + r.top }); },
     });
     getKV<Clip | null>('clip', null).then((c) => { if (c && Array.isArray(c.ents)) dt.clip = c; });
     dt.fine = FINE_POINTER;
@@ -385,6 +426,12 @@ export function App() {
       dt.ortho = settings.ortho;
       dt.polar = settings.polar;
       dt.polarStep = settings.polarStep;
+      dt.otrack = settings.otrack;
+      dt.grid = settings.grid;
+      dt.gridSnap = settings.gridSnap;
+      dt.gridStep = settings.gridStep;
+      dt.dyn = settings.dyn;
+      dt.menuOnRight = settings.rightMenu;
     }
     document.documentElement.dataset.theme = settings.dark ? 'dark' : 'light';
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', settings.dark ? '#0f1217' : '#ffffff');
@@ -395,8 +442,9 @@ export function App() {
   useEffect(() => {
     const dt = drawRef.current;
     if (!dt || !settingsLoaded.current) return;
-    if (dt.ortho !== settings.ortho || dt.polar !== settings.polar || dt.polarStep !== settings.polarStep) {
-      updateSettings({ ortho: dt.ortho, polar: dt.polar, polarStep: dt.polarStep });
+    if (dt.ortho !== settings.ortho || dt.polar !== settings.polar || dt.polarStep !== settings.polarStep || dt.otrack !== settings.otrack
+      || dt.grid !== settings.grid || dt.gridSnap !== settings.gridSnap || dt.dyn !== settings.dyn) {
+      updateSettings({ ortho: dt.ortho, polar: dt.polar, polarStep: dt.polarStep, otrack: dt.otrack, grid: dt.grid, gridSnap: dt.gridSnap, dyn: dt.dyn });
     }
   });
 
@@ -479,6 +527,7 @@ export function App() {
       const d = await loadDrawing(name, data, { vnEnc: s.vnEnc }, (st) => setLoading({ name, stage: st }));
       flushSketch();
       fileRef.current = { id, name, data };
+      setTabs((t) => (t.some((q) => q.id === id) ? t.map((q) => (q.id === id ? { id, name } : q)) : [...t, { id, name }].slice(-12)));
       const v = viewerRef.current!;
       toolRef.current!.clear();
       toolRef.current!.setMode('inspect');
@@ -500,12 +549,18 @@ export function App() {
       v.setDrawing(d);
       v.setHidden(sk.hidden);
       if (!kept) showToast('File gốc đã khác lần trước nên các chỗ bạn xoá / sửa trên bản vẽ gốc không khôi phục được. Hãy kiểm tra lại bản vẽ.', 8000);
-      setPlot({ ...PLOT_DEFAULT, unitMm: UNIT_MM[new Units(s, d.insunits ?? 0).drawUnit] ?? 1 });
+      setPlot((p) => ({ ...PLOT_DEFAULT, usePens: p.usePens, pens: p.pens, unitMm: UNIT_MM[new Units(s, d.insunits ?? 0).drawUnit] ?? 1 }));
       if (embedded && save) putKV('sketch:' + id, sk.toJSON());
       const st = await getState(id);
       if (st) {
         const hidden = new Set(st.hidden);
-        d.layers.forEach((l, i) => { if (hidden.has(l.name)) v.layerVisible[i] = false; });
+        const locked = new Set(st.locked ?? []);
+        d.layers.forEach((l, i) => {
+          if (hidden.has(l.name)) v.layerVisible[i] = false;
+          if (locked.has(l.name)) v.layerLocked[i] = true;
+          const c = st.colors?.[l.name];
+          if (typeof c === 'number') v.setLayerColor(i, c);
+        });
         if (st.space > 0 && st.space < d.spaces.length) v.setSpace(st.space);
         const view = st.views?.[v.spaceIdx];
         if (view) v.setView(view);
@@ -548,8 +603,11 @@ export function App() {
     // chụp trạng thái ngay (khi đóng bản vẽ, viewer bị xoá trước lúc getState trả về)
     const space = v.spaceIdx, view = v.getView();
     const hidden = v.drawing.layers.filter((_, i) => v.layerVisible[i] === false).map((l) => l.name);
+    const locked = v.drawing.layers.filter((_, i) => v.layerLocked[i] === true).map((l) => l.name);
+    const colors: Record<string, number> = {};
+    for (const l of v.drawing.layers) if (l.color0 !== undefined && l.color0 !== l.color) colors[l.name] = l.color;
     getState(f.id).then((old) => {
-      putState(f.id, { space, views: { ...(old?.views ?? {}), [space]: view }, hidden });
+      putState(f.id, { space, views: { ...(old?.views ?? {}), [space]: view }, hidden, locked, colors });
     });
   }
 
@@ -616,9 +674,14 @@ export function App() {
     const before = dt.ask ? dt.ask.prompt + ':' : dt.cmd ? `${CMDS[dt.cmd].name} ${dt.prompt}:` : 'Command:';
     log(`${before} ${cmdText.trim()}`.trimEnd());
     // lệnh của ứng dụng (zoom, layer, đo, lưu…) – chỉ khi chưa ở trong lệnh vẽ nào
-    if (!dt.cmd && !dt.ask && appCommand(cmdText.trim().toLowerCase())) { setCmdText(''); bump(0); return; }
+    let text = cmdText;
+    if (!dt.cmd && !dt.ask) {
+      const al = parseAliases(settings.aliases)[text.trim().toLowerCase()];
+      if (al) text = al;
+    }
+    if (!dt.cmd && !dt.ask && appCommand(text.trim().toLowerCase())) { setCmdText(''); bump(0); return; }
     askSeed.current = null;
-    const ok = dt.submit(cmdText);
+    const ok = dt.submit(text);
     // lệnh vừa mở câu hỏi mới có giá trị điền sẵn: giữ giá trị đó trong ô nhập
     if (askSeed.current !== null && dt.ask) setCmdText(askSeed.current);
     else if (ok || !cmdText.trim()) setCmdText('');
@@ -630,6 +693,16 @@ export function App() {
     switch (c) {
       case 'z': case 'ze': case 'zoom': case 'za': vv?.zoomExtents(); return true;
       case 'la': case 'layer': setPanel('layers'); return true;
+      case 'qselect': case 'qs': case 'filter': case 'fi': setPanel('qselect'); return true;
+      case 'selectsimilar': case 'ss': {
+        const dt = drawRef.current;
+        if (dt) { const had = dt.selCount; const n = had ? dt.selectSimilar() : 0; showToast(had ? `Đã chọn thêm ${n} đối tượng cùng loại, cùng layer.` : 'Hãy chọn trước một đối tượng mẫu rồi gõ SELECTSIMILAR (SS).'); }
+        return true;
+      }
+      case 'find': case 'search': setPanel('search'); return true;
+      case 'grid': { const dt = drawRef.current; if (dt) { dt.grid = !dt.grid; showToast(dt.grid ? `Lưới: bật (bước ${dt.gridUnit()})` : 'Lưới: tắt'); vv?.requestRender(); } return true; }
+      case 'snap': case 'sn': { const dt = drawRef.current; if (dt) { dt.gridSnap = !dt.gridSnap; showToast(dt.gridSnap ? `Bắt vào lưới: bật (bước ${dt.gridUnit()})` : 'Bắt vào lưới: tắt'); } return true; }
+      case 'close': closeTab(fileRef.current?.id ?? ''); return true;
       case 'di': case 'dist': setMode('dist'); return true;
       case 'aa': case 'area': setMode('area'); return true;
       case 'li': case 'list': setAutoDraw(false); leaveDraw(); return true;
@@ -736,10 +809,38 @@ export function App() {
     const sk = sketchRef.current, d = viewerRef.current?.drawing;
     if (!sk || !d) return;
     setPanel(null);
-    const dxf = writeDxf({ data: sk.toJSON(), layers: d.layers, insunits: d.insunits, base: withBase ? d.spaces[0] : null });
+    const vw = viewerRef.current;
+    const dxf = writeDxf({
+      data: sk.toJSON(), layers: d.layers, insunits: d.insunits, base: withBase ? d.spaces[0] : null,
+      off: vw ? d.layers.filter((_, i) => vw.layerVisible[i] === false).map((l) => l.name) : [],
+      locked: vw ? d.layers.filter((_, i) => vw.layerLocked[i] === true).map((l) => l.name) : [],
+    });
     const hasBase = d.spaces[0].batches.length > 0 || d.spaces[0].texts.length > 0;
     const name = baseName() + (!hasBase ? '' : withBase ? '-picad' : '-net-ve-them') + '.dxf';
     shareFile(new Blob([dxf], { type: 'application/dxf' }), name, 'Đã lưu file DXF vào thư mục Tải về. Mở được bằng AutoCAD và PiCAD.');
+  }
+
+  /** Chuyển sang bản vẽ khác đang mở ở tab (bản hiện tại được lưu tự động trước khi chuyển). */
+  async function switchTab(id: string) {
+    if (fileRef.current?.id === id) return;
+    const tb = tabs.find((q) => q.id === id);
+    if (!tb) return;
+    saveViewState();
+    flushSketch();
+    setLoading({ name: tb.name, stage: 'Đang mở…' });
+    const f = await loadFile(id);
+    if (!f) { setLoading(null); setTabs((t) => t.filter((q) => q.id !== id)); showToast('Không tìm thấy file đã lưu của tab này.'); return; }
+    openBytes(f.name, f.data, id, false);
+  }
+  function closeTab(id: string) {
+    const rest = tabs.filter((q) => q.id !== id);
+    setTabs(rest);
+    if (fileRef.current?.id !== id) return;
+    if (rest.length) {
+      const nx = rest[rest.length - 1];
+      saveViewState(); flushSketch();
+      loadFile(nx.id).then((f) => { if (f) openBytes(f.name, f.data, nx.id, false); else closeDrawing(); });
+    } else closeDrawing();
   }
 
   function closeDrawing() {
@@ -858,6 +959,10 @@ export function App() {
       // chế độ vẽ: phím chữ/số đi vào dòng lệnh như AutoCAD
       if (e.key === 'Escape') { e.preventDefault(); backRef.current(); return; }
       if (e.key === 'F8') { e.preventDefault(); dt.ortho = !dt.ortho; if (dt.ortho) dt.polar = false; showToast(dt.ortho ? 'Ortho: bật' : 'Ortho: tắt', 1200); bump(0); return; }
+      if (e.key === 'F7') { e.preventDefault(); dt.grid = !dt.grid; showToast(dt.grid ? `Lưới: bật (bước ${dt.gridUnit()})` : 'Lưới: tắt', 1200); viewerRef.current?.requestRender(); bump(0); return; }
+      if (e.key === 'F9') { e.preventDefault(); dt.gridSnap = !dt.gridSnap; showToast(dt.gridSnap ? `Bắt vào lưới: bật (bước ${dt.gridUnit()})` : 'Bắt vào lưới: tắt', 1200); bump(0); return; }
+      if (e.key === 'F12') { e.preventDefault(); dt.dyn = !dt.dyn; showToast(dt.dyn ? 'Dynamic input: bật' : 'Dynamic input: tắt', 1200); bump(0); return; }
+      if (e.key === 'F11') { e.preventDefault(); dt.otrack = !dt.otrack; showToast(dt.otrack ? 'Object Snap Tracking: bật' : 'Object Snap Tracking: tắt', 1200); bump(0); return; }
       if (e.key === 'F10') { e.preventDefault(); dt.polar = !dt.polar; if (dt.polar) dt.ortho = false; showToast(dt.polar ? `Polar tracking: bật (${dt.polarStep}°)` : 'Polar tracking: tắt', 1200); bump(0); return; }
       if (ctrl && k === 'c' && !cmdText) { e.preventDefault(); dt.copyClip(); return; }
       if (ctrl && k === 'x' && !cmdText) { e.preventDefault(); dt.copyClip(true); return; }
@@ -939,6 +1044,16 @@ export function App() {
       bump(0);
     },
     props: openProps,
+    text: (s) => {
+      const dt = drawRef.current;
+      if (!dt) return;
+      if (dt.cmd) dt.cancel();
+      log(`Command: ${s.toUpperCase()}`);
+      if (appCommand(s)) { bump(0); return; }
+      if (viewerRef.current?.tool !== dt) enterDraw(true);
+      dt.submit(s);
+      bump(0);
+    },
     copy: (cut) => draw?.copyClip(!!cut),
   };
 
@@ -1070,15 +1185,53 @@ export function App() {
       )}
 
       {panel === 'layers' && drawing && v && (
-        <LayersPanel drawing={drawing} viewer={v} dark={settings.dark}
-          extra={new Set([...(sketch?.ents.map((e) => e.layer) ?? []), ...(sketch?.layers.map((l) => l.name) ?? [])])}
+        <LayersPanel drawing={drawing} viewer={v} dark={settings.dark} sketch={sketch ?? null}
+          onNew={sketch ? () => setPanel('newlayer') : undefined} onMessage={(m) => showToast(m)}
+          extra={new Set([...(sketch?.ents.map((e) => e.layer) ?? []), ...(sketch?.layers.map((l) => l.name) ?? []), sketch?.curLayer ?? '0'])}
           onChange={() => { v.requestRender(); bump(0); saveViewState(); }}
           onClose={() => setPanel(null)} />
       )}
 
       {panel === 'search' && drawing && v && (
-        <SearchPanel viewer={v} onClose={() => setPanel(null)}
+        <SearchPanel viewer={v} onClose={() => setPanel(null)} draw={draw} onMessage={showToast}
           onGo={(ent) => { tool?.setMode('inspect'); setPick(ent); if (!fine) setPanel(null); }} />
+      )}
+
+      {panel === 'qselect' && drawing && draw && (
+        <QSelectPanel tool={draw} drawing={drawing} onClose={() => setPanel(null)}
+          onDone={(n) => { showToast(`Đã chọn ${n} đối tượng.`); if (!drawMode) enterDraw(); v?.requestRender(); bump(0); if (!fine) setPanel(null); }} />
+      )}
+      {menu && draw && (
+        <CtxMenu x={menu.x} y={menu.y} tool={draw} onClose={() => setMenu(null)} act={(k) => {
+          setMenu(null);
+          if (k === 'enter') draw.enter();
+          else if (k === 'esc') backRef.current();
+          else if (k === 'undo') draw.undo();
+          else if (k === 'redo') draw.redo();
+          else if (k === 'copy') draw.copyClip();
+          else if (k === 'cut') draw.copyClip(true);
+          else if (k === 'paste') draw.start('paste');
+          else if (k === 'erase') draw.eraseSelected();
+          else if (k === 'similar') appCommand('selectsimilar');
+          else if (k === 'qselect') setPanel('qselect');
+          else if (k === 'props') openProps();
+          else if (k === 'zoom') v?.zoomExtents();
+          else if (k === 'options') setPanel('settings');
+          else if (k.startsWith('opt:')) draw.option(k.slice(4));
+          else if (k.startsWith('cmd:')) draw.start(k.slice(4) as never);
+          bump(0);
+        }} />
+      )}
+      {cad && tabs.length > 0 && (
+        <div class="file-tabs">
+          {tabs.map((tb) => (
+            <span class={'file-tab' + (fileRef.current?.id === tb.id ? ' on' : '')} title={tb.name} onClick={() => switchTab(tb.id)}>
+              <span class="ellipsis">{tb.name}</span>
+              <button aria-label="Đóng bản vẽ" title="Đóng bản vẽ này" onClick={(e) => { e.stopPropagation(); closeTab(tb.id); }}>×</button>
+            </span>
+          ))}
+          <button class="file-tab add" title="Mở thêm bản vẽ (Ctrl+O)" onClick={pickFile}>+</button>
+        </div>
       )}
 
       {panel === 'results' && tool && (
@@ -1570,14 +1723,20 @@ function InfoCard(p: { ent: EntInfo; layerName: string; units: Units; onClose: (
 
 /* --------------------------------- Các bảng --------------------------------- */
 
-function LayersPanel(p: { drawing: Drawing; viewer: Viewer; dark: boolean; extra?: Set<string>; onChange: () => void; onClose: () => void }) {
+function LayersPanel(p: {
+  drawing: Drawing; viewer: Viewer; dark: boolean; sketch: Sketch | null; extra?: Set<string>;
+  onChange: () => void; onClose: () => void; onNew?: () => void; onMessage: (m: string) => void;
+}) {
   const [q, setQ] = useState('');
-  const v = p.viewer;
+  const [edit, setEdit] = useState(-1);
+  const [name, setName] = useState('');
+  const v = p.viewer, sk = p.sketch;
   const used = useMemo(() => {
     const s = new Set<number>();
     for (const sp of p.drawing.spaces) {
       for (const b of sp.batches) s.add(b.layer);
       for (const t of sp.texts) s.add(t.layer);
+      for (const e of sp.ents) s.add(e.layer);
     }
     return s;
   }, [p.drawing]);
@@ -1590,26 +1749,78 @@ function LayersPanel(p: { drawing: Drawing; viewer: Viewer; dark: boolean; extra
     list.forEach(({ i }) => (v.layerVisible[i] = vis));
     p.onChange();
   };
+  const rename = (i: number) => {
+    const l = p.drawing.layers[i], n = name.trim();
+    if (!n || n === l.name) return;
+    if (/[<>\/\\":;?*|=,`]/.test(n)) { p.onMessage('Tên layer không được chứa các ký tự < > / \\ " : ; ? * | = , `'); return; }
+    if (p.drawing.layers.some((x) => x.name.toLowerCase() === n.toLowerCase())) { p.onMessage(`Đã có layer “${n}”.`); return; }
+    const old = l.name;
+    l.name = n;
+    sk?.renameLayer(old, n);
+    p.onChange();
+  };
+  const remove = (i: number) => {
+    const l = p.drawing.layers[i];
+    if (used.has(i) || sk?.ents.some((e) => e.layer === l.name)) { p.onMessage('Layer còn đối tượng nên chưa xoá được. Hãy chuyển hoặc xoá các đối tượng trên layer này trước.'); return; }
+    if (l.name === '0') { p.onMessage('Không xoá được layer 0.'); return; }
+    if (i !== p.drawing.layers.length - 1 && used.size && [...used].some((u) => u > i)) { p.onMessage('Layer này có sẵn trong file gốc nên không xoá được.'); return; }
+    p.drawing.layers.splice(i, 1);
+    v.layerVisible.splice(i, 1);
+    v.layerLocked.splice(i, 1);
+    if (sk) {
+      if (sk.curLayer === l.name) sk.curLayer = p.drawing.layers.some((x) => x.name === '0') ? '0' : p.drawing.layers[0].name;
+      sk.removeLayer(l.name);
+    }
+    setEdit(-1);
+    p.onChange();
+  };
   return (
     <Sheet title={`Layer · ${on}/${list.length} đang hiện`} onClose={p.onClose} tall>
       <input class="search" placeholder="Tìm layer…" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
-      <div class="row gap">
+      <div class="row gap wrap">
         <button class="btn small" onClick={() => setAll(true)}>Hiện tất cả</button>
         <button class="btn small" onClick={() => setAll(false)}>Ẩn tất cả</button>
+        <button class="btn small" onClick={() => { v.layerLocked = v.layerLocked.map(() => false); p.onChange(); }}>Mở khoá tất cả</button>
+        {p.onNew && <button class="btn small primary" onClick={p.onNew}>+ Layer mới</button>}
       </div>
       <div class="layer-list">
         {list.map(({ l, i }) => (
-          <div class={'layer' + (v.layerVisible[i] === false ? ' off' : '')}>
-            <label>
-              <input type="checkbox" checked={v.layerVisible[i] !== false}
-                onChange={(e) => { v.layerVisible[i] = (e.target as HTMLInputElement).checked; p.onChange(); }} />
-              <span class="swatch" style={{ background: cssColor(l.color, true) }} />
-              <span class="lname">{l.name}</span>
-            </label>
-            <button class="btn tiny" onClick={() => {
-              v.layerVisible = v.layerVisible.map((_, j) => j === i);
-              p.onChange();
-            }}>Chỉ hiện</button>
+          <div class="layer-item">
+            <div class={'layer' + (v.layerVisible[i] === false ? ' off' : '')}>
+              <label>
+                <input type="checkbox" checked={v.layerVisible[i] !== false} title="Hiện / ẩn layer"
+                  onChange={(e) => { v.layerVisible[i] = (e.target as HTMLInputElement).checked; p.onChange(); }} />
+                <span class="swatch" style={{ background: cssColor(l.color, p.dark) }} />
+                <span class="lname">{l.name}{sk && sk.curLayer === l.name ? <em class="lcur"> · hiện hành</em> : null}</span>
+              </label>
+              <button class={'btn tiny lock' + (v.layerLocked[i] ? ' on' : '')} title={v.layerLocked[i] ? 'Đang khoá – bấm để mở khoá' : 'Khoá layer (vẫn hiện nhưng không chọn, không sửa được)'}
+                onClick={() => { v.layerLocked[i] = !v.layerLocked[i]; p.onChange(); }}>{v.layerLocked[i] ? '🔒' : '🔓'}</button>
+              <button class="btn tiny" title="Chỉ hiện layer này" onClick={() => {
+                v.layerVisible = v.layerVisible.map((_, j) => j === i);
+                p.onChange();
+              }}>Chỉ hiện</button>
+              <button class={'btn tiny' + (edit === i ? ' on' : '')} title="Đổi màu, đổi tên, đặt làm layer hiện hành, xoá"
+                onClick={() => { setEdit(edit === i ? -1 : i); setName(l.name); }}>Sửa</button>
+            </div>
+            {edit === i && (
+              <div class="layer-edit">
+                <div class="swatches">
+                  {STD_COLORS.map(([c, n]) => (
+                    <button class={'sw' + (l.color === c ? ' on' : '')} title={n} style={{ background: cssColor(c, p.dark) }}
+                      onClick={() => { v.setLayerColor(i, c); sk?.setLayerColor(l.name, c); p.onChange(); }} />
+                  ))}
+                </div>
+                <div class="row gap">
+                  <input class="search" value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)}
+                    onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') rename(i); }} />
+                  <button class="btn small" onClick={() => rename(i)}>Đổi tên</button>
+                </div>
+                <div class="row gap wrap">
+                  {sk && <button class="btn small" disabled={sk.curLayer === l.name} onClick={() => { sk.curLayer = l.name; sk.touch(); p.onChange(); }}>Đặt làm layer hiện hành</button>}
+                  <button class="btn small danger" onClick={() => remove(i)}>Xoá layer</button>
+                </div>
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -1617,8 +1828,72 @@ function LayersPanel(p: { drawing: Drawing; viewer: Viewer; dark: boolean; extra
   );
 }
 
-function SearchPanel(p: { viewer: Viewer; onClose: () => void; onGo: (ent: number) => void }) {
+const QS_KINDS: [string, string][] = [['', 'Mọi loại'], ['line', 'Đường thẳng'], ['pline', 'Polyline'], ['circle', 'Đường tròn'], ['arc', 'Cung tròn'],
+  ['text', 'Chữ'], ['dim', 'Kích thước'], ['fill', 'Tô đặc / hatch'], ['group', 'Block / khối']];
+
+function QSelectPanel(p: { tool: DrawTool; drawing: Drawing; onClose: () => void; onDone: (n: number) => void }) {
+  const [kind, setKind] = useState('');
+  const [layer, setLayer] = useState('');
+  const run = (add: boolean) => {
+    const n = p.tool.quickSelect({ kind: kind || undefined, layer: layer || undefined }, add);
+    p.onDone(add ? p.tool.selCount : n);
+  };
+  return (
+    <Sheet title="Chọn nhanh (QSELECT)" onClose={p.onClose}>
+      <label class="field">
+        <span>Loại đối tượng</span>
+        <select value={kind} onChange={(e) => setKind((e.target as HTMLSelectElement).value)}>
+          {QS_KINDS.map(([k, n]) => <option value={k}>{n}</option>)}
+        </select>
+      </label>
+      <label class="field">
+        <span>Layer</span>
+        <select value={layer} onChange={(e) => setLayer((e.target as HTMLSelectElement).value)}>
+          <option value="">Mọi layer</option>
+          {p.drawing.layers.map((l) => <option value={l.name}>{l.name}</option>)}
+        </select>
+      </label>
+      <div class="row gap wrap">
+        <button class="btn primary" onClick={() => run(false)}>Chọn</button>
+        <button class="btn" onClick={() => run(true)}>Thêm vào đang chọn</button>
+      </div>
+      <p class="muted small">Chỉ chọn đối tượng đang hiện và không bị khoá layer. Sau khi chọn có thể dùng M, CO, E, đổi layer / màu ở bảng Properties… Lệnh <b>SS</b> (SELECTSIMILAR): chọn một đối tượng mẫu rồi gõ SS để chọn mọi đối tượng cùng loại, cùng layer.</p>
+    </Sheet>
+  );
+}
+
+function CtxMenu(p: { x: number; y: number; tool: DrawTool; onClose: () => void; act: (k: string) => void }) {
+  const t = p.tool;
+  const items: ([string, string] | null)[] = [];
+  if (t.cmd) {
+    items.push(['enter', 'Enter'], ['esc', 'Huỷ lệnh (Esc)']);
+    const opts = t.stage !== 'sel' ? t.options : [];
+    if (opts.length) items.push(null);
+    for (const o of opts.slice(0, 8)) items.push(['opt:' + o.key, `${o.label} (${o.key})`]);
+  } else {
+    if (t.lastCmd) items.push(['cmd:' + t.lastCmd, `Lặp lại ${CMDS[t.lastCmd]?.name ?? ''}`]);
+    if (t.selCount) items.push(['erase', 'Xoá (Delete)'], ['cmd:move', 'Di chuyển (M)'], ['cmd:copy', 'Sao chép (CO)'], ['cmd:rotate', 'Xoay (RO)'], null,
+      ['copy', 'Chép (Ctrl+C)'], ['cut', 'Cắt (Ctrl+X)']);
+    items.push(['paste', 'Dán (Ctrl+V)'], null);
+    if (t.selCount) items.push(['similar', 'Chọn tương tự (SS)']);
+    items.push(['qselect', 'Chọn nhanh… (QSELECT)'], ['props', 'Thuộc tính (Ctrl+1)'], null);
+  }
+  items.push(['undo', 'Hoàn tác (Ctrl+Z)'], ['redo', 'Làm lại (Ctrl+Y)'], ['zoom', 'Xem toàn bộ (Z)'], ['options', 'Options…']);
+  const h = items.length * 28 + 12;
+  const left = Math.min(p.x, window.innerWidth - 240), top = Math.max(4, Math.min(p.y, window.innerHeight - h));
+  return (
+    <div class="ctx-back" onPointerDown={p.onClose} onContextMenu={(e) => e.preventDefault()}>
+      <div class="ctx-menu" style={{ left: left + 'px', top: top + 'px' }} onPointerDown={(e) => e.stopPropagation()}>
+        {items.map((it) => (it ? <button onClick={() => p.act(it[0])}>{it[1]}</button> : <hr />))}
+      </div>
+    </div>
+  );
+}
+
+function SearchPanel(p: { viewer: Viewer; onClose: () => void; onGo: (ent: number) => void; draw?: DrawTool | null; onMessage?: (m: string) => void }) {
   const [q, setQ] = useState('');
+  const [to, setTo] = useState('');
+  const [rep, setRep] = useState(false);
   const sp = p.viewer.space;
   const results = useMemo(() => {
     if (!sp || q.trim().length < 1) return [];
@@ -1638,6 +1913,16 @@ function SearchPanel(p: { viewer: Viewer; onClose: () => void; onGo: (ent: numbe
       <input class="search" autoFocus placeholder="Ví dụ: C1, D300x600, thép…" value={q}
         onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
       <p class="muted small">{q ? `${results.length}${results.length >= 300 ? '+' : ''} kết quả` : 'Tìm không phân biệt hoa thường và dấu.'}</p>
+      {p.draw && p.viewer.spaceIdx === 0 && (rep ? (
+        <div class="row gap wrap">
+          <input class="search" placeholder="Thay bằng…" value={to} onInput={(e) => setTo((e.target as HTMLInputElement).value)} />
+          <button class="btn small primary" disabled={!q.trim()} onClick={() => {
+            const n = p.draw!.replaceText(q.trim(), to);
+            p.viewer.requestRender();
+            p.onMessage?.(n ? `Đã thay ${n} chỗ “${q.trim()}” → “${to}”. Ctrl+Z để hoàn tác.` : `Không có chữ một dòng nào chứa đúng “${q.trim()}” (thay chữ phân biệt dấu, không phân biệt hoa thường; chữ nhiều dòng sửa bằng ED).`);
+          }}>Thay tất cả</button>
+        </div>
+      ) : <button class="btn small" onClick={() => setRep(true)}>Tìm và thay thế…</button>)}
       <div class="results">
         {results.map(({ t, s }) => (
           <button class="result" onClick={() => {
@@ -1738,6 +2023,21 @@ function SettingsPanel(p: {
             <h4>Hỗ trợ vẽ (Drafting)</h4>
             <Toggle label="Ortho – chỉ vẽ ngang / đứng (F8)" v={s.ortho} on={(v) => p.onChange(v ? { ortho: true, polar: false } : { ortho: false })} />
             <Toggle label="Polar tracking – bám theo góc (F10)" v={s.polar} on={(v) => p.onChange(v ? { polar: true, ortho: false } : { polar: false })} />
+            <Toggle label="Object Snap Tracking – dóng từ điểm bắt (F11)" v={s.otrack} on={(v) => p.onChange({ otrack: v })} />
+            <p class="muted small">Dừng chuột khoảng ¼ giây trên một điểm bắt (hiện dấu +), rồi kéo ngang hoặc đứng: con trỏ bám theo đường dóng. Giữa lệnh có thể gõ <b>FROM</b> (lệch từ một điểm gốc), <b>M2P</b> (giữa hai điểm), hoặc <b>END, MID, CEN, INT, PER, TAN, NEA, QUA</b> để bắt một kiểu điểm cho lần nhấp kế tiếp.</p>
+            <Toggle label="Lưới chấm (F7)" v={s.grid} on={(v) => p.onChange({ grid: v })} />
+            <Toggle label="Bắt con trỏ vào lưới (F9)" v={s.gridSnap} on={(v) => p.onChange({ gridSnap: v })} />
+            <label class="field">
+              <span>Bước lưới (đơn vị bản vẽ, 0 = tự động theo cỡ chữ)</span>
+              <input type="number" min="0" step="any" value={s.gridStep} onChange={(e) => { const n = Number((e.target as HTMLInputElement).value); p.onChange({ gridStep: n > 0 ? n : 0 }); }} />
+            </label>
+            <Toggle label="Dynamic input – hiện chữ đang gõ cạnh con trỏ (F12)" v={s.dyn} on={(v) => p.onChange({ dyn: v })} />
+            <Toggle label="Chuột phải mở menu (tắt = chuột phải là Enter)" v={s.rightMenu} on={(v) => p.onChange({ rightMenu: v })} />
+            <label class="field col">
+              <span>Lệnh tắt riêng — mỗi dòng một lệnh, ví dụ <b>CC=COPY</b></span>
+              <textarea rows={4} spellcheck={false} placeholder={'CC=COPY\nQ=LINE\nDD=DLI'} value={s.aliases}
+                onChange={(e) => p.onChange({ aliases: (e.target as HTMLTextAreaElement).value })} />
+            </label>
             <div class="field">
               <span>Bước góc Polar</span>
               <div class="seg2">
@@ -1944,7 +2244,18 @@ function About(p: { onClose: () => void; onShareApp: () => void; onGuide: () => 
           {!NATIVE && <button class="btn small" onClick={p.onShareApp}><IconSend /> Gửi cho bạn bè</button>}
         </div>
         <div class="news">
-          <h4>Có gì mới ở bản Pro 3.1</h4>
+          <h4>Có gì mới ở bản Pro 3.2</h4>
+          <ul>
+            <li><b>Dóng điểm như AutoCAD</b>: Object Snap Tracking (F11), bắt tiếp tuyến, gõ FROM / M2P / END / MID / CEN… giữa lệnh.</li>
+            <li><b>Layer đầy đủ</b>: khoá, đổi màu, đổi tên, xoá; LAYISO, LAYOFF, LAYLCK, LAYMCUR.</li>
+            <li><b>Block</b>: BLOCK tạo block, INSERT chèn lại với tỉ lệ và góc xoay.</li>
+            <li>Lệnh mới: <b>CHAMFER, BREAK, JOIN, LENGTHEN, PEDIT, ALIGN, DIVIDE, MEASURE, DRAWORDER, ELLIPSE, SPLINE, XLINE, RAY, POINT, DONUT, REVCLOUD, MTEXT, DIMBASELINE</b>; đường tròn 2P / 3P; cung cho tâm trước; kéo dài cung.</li>
+            <li><b>HATCH</b> nhấp vào vùng kín tạo bởi các nét rời, tự trừ đảo bên trong; thêm mẫu ANSI32, ANSI37, lưới vuông, bê tông.</li>
+            <li><b>Chọn nhanh</b> (QSELECT), chọn tương tự (SS), <b>tìm và thay chữ</b>.</li>
+            <li><b>In theo bảng nét bút</b>: mỗi màu một bề dày nét (như CTB).</li>
+            <li>Máy tính: <b>tab nhiều bản vẽ</b>, lưới (F7 / F9), menu chuột phải, lệnh tắt riêng, chữ đang gõ hiện cạnh con trỏ.</li>
+          </ul>
+          <h4>Bản Pro 3.1</h4>
           <ul>
             <li><b>Thông báo hiện gọn trong dòng lệnh</b> trên máy tính, không còn ô thông báo nổi che bản vẽ.</li>
             <li><b>Giữ chuột trái rồi kéo để quét chọn</b> như AutoCAD: trái → phải là Window, phải → trái là Crossing. Kéo bản vẽ bằng nút giữa chuột.</li>

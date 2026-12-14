@@ -11,22 +11,54 @@ import {
   IconRotate, IconScale, IconText, IconTrash, IconTrim, IconUndo,
   IconArray, IconBox as IconWindow, IconCopy, IconDimAng, IconDimCont, IconDimDia, IconDimRad, IconHatch, IconLeader, IconMatch, IconPaste,
   IconPrint, IconProps, IconStretch, IconTextEdit,
+  IconCmd, pathIcon,
 } from './icons';
 
-export const CMD_ICON: Record<Cmd, () => JSX.Element> = {
+const MORE_ICONS: Partial<Record<Cmd, () => JSX.Element>> = {
+  layiso: pathIcon('m12 4 8 4.5-8 4.5-8-4.5z', 'M4 14l8 4.5 8-4.5', 'M18 3v4M16 5h4'),
+  layoff: pathIcon('m12 4 8 4.5-8 4.5-8-4.5z', 'M4 14l8 4.5 8-4.5', 'M4 4l16 16'),
+  laylck: pathIcon('m12 3 8 4.5-8 4.5-8-4.5z', 'M8 15h8v5H8z', 'M10 15v-1.5a2 2 0 0 1 4 0V15'),
+  layulk: pathIcon('m12 3 8 4.5-8 4.5-8-4.5z', 'M8 15h8v5H8z', 'M10 15v-1.5a2 2 0 0 1 3.5-1.3'),
+  laymcur: pathIcon('m12 4 8 4.5-8 4.5-8-4.5z', 'M4 14l8 4.5 8-4.5', 'M9 9l2 2 4-4'),
+  block: pathIcon('M4 4h7v7H4z', 'M13 13h7v7h-7z', 'M13 7h7M17 4v6'),
+  insert: pathIcon('M5 5h14v14H5z', 'M12 8v8M8 12h8'),
+  chamfer: pathIcon('M4 20V10l6-6h10'),
+  break: pathIcon('M3 12h6', 'M15 12h6', 'M10 8l-1 8M15 8l-1 8'),
+  join: pathIcon('M3 12h7', 'M14 12h7', 'M10 9v6M14 9v6', 'M10 12h4'),
+  lengthen: pathIcon('M3 12h12', 'M15 12h6', 'M18 9l3 3-3 3'),
+  pedit: pathIcon('M4 18l5-9 5 6 6-10', 'M8 8h2v2H8zM13 14h2v2h-2z'),
+  align: pathIcon('M4 20h16', 'M6 16l10-9 3 3-10 9z'),
+  divide: pathIcon('M3 12h18', 'M8 9v6M12 9v6M16 9v6'),
+  measure: pathIcon('M3 14h18', 'M6 11v6M11 11v6M16 11v6', 'M6 7h5'),
+  draworder: pathIcon('M4 4h10v10H4z', 'M10 10h10v10H10z'),
+  ellipse: pathIcon('M3 12a9 5.5 0 1 0 18 0a9 5.5 0 1 0-18 0'),
+  spline: pathIcon('M3 17c4-12 6 6 9-2s5-10 9-6'),
+  xline: pathIcon('M2 20L22 4', 'M11 12.8h2'),
+  ray: pathIcon('M5 18L21 6', 'M3.5 19.5h3v-3h-3z'),
+  point: pathIcon('M12 6v12M6 12h12', 'M11 11h2v2h-2z'),
+  donut: pathIcon('M4 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0', 'M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0'),
+  revcloud: pathIcon('M6 17a3 3 0 0 1-1-5.5A4 4 0 0 1 9.5 7a4.5 4.5 0 0 1 8 1.5A3.5 3.5 0 0 1 18 16a3 3 0 0 1-5 1.5A3.5 3.5 0 0 1 6 17z'),
+  mtext: pathIcon('M4 6h7M7.5 6v9', 'M14 8h6M14 12h6M4 18h16'),
+  dimbase: pathIcon('M4 20V6M12 20v-8M20 20V6', 'M4 14h8M4 8h16'),
+};
+
+const ICONS: Partial<Record<Cmd, () => JSX.Element>> = {
   polygon: IconPolygon, fillet: IconFillet,
   line: IconLine, pline: IconPline, rect: IconRect, circle: IconCircle, arc: IconArc, text: IconText,
   dimlin: IconDim, dimali: IconDimAli, move: IconMove, copy: IconDup, rotate: IconRotate, mirror: IconMirror,
   scale: IconScale, offset: IconOffset, trim: IconTrim, extend: IconExtend, explode: IconExplode, erase: IconTrash,
   stretch: IconStretch, array: IconArray, hatch: IconHatch, matchprop: IconMatch, dimrad: IconDimRad, dimdia: IconDimDia,
   dimang: IconDimAng, dimcont: IconDimCont, leader: IconLeader, paste: IconPaste, grip: IconStretch, window: IconWindow, ed: IconTextEdit,
+  ...MORE_ICONS,
 };
+/** Biểu tượng của từng lệnh (lệnh chưa có hình riêng dùng hình chung). */
+export const CMD_ICON = new Proxy(ICONS, { get: (t, k) => t[k as Cmd] ?? IconCmd }) as Record<Cmd, () => JSX.Element>;
 
 export const NEW_LAYER = '__picad_new_layer__';
 
-const DRAW: Cmd[] = ['line', 'pline', 'rect', 'circle', 'arc', 'polygon', 'hatch', 'text', 'leader', 'paste'];
-const DIM: Cmd[] = ['dimlin', 'dimali', 'dimcont', 'dimrad', 'dimdia', 'dimang'];
-const EDIT: Cmd[] = ['move', 'copy', 'rotate', 'mirror', 'scale', 'stretch', 'offset', 'trim', 'extend', 'fillet', 'array', 'explode', 'ed', 'matchprop', 'erase'];
+const DRAW: Cmd[] = ['line', 'pline', 'rect', 'circle', 'arc', 'polygon', 'hatch', 'text', 'mtext', 'leader', 'paste', 'ellipse', 'spline', 'point', 'xline', 'donut', 'revcloud', 'insert'];
+const DIM: Cmd[] = ['dimlin', 'dimali', 'dimcont', 'dimbase', 'dimrad', 'dimdia', 'dimang'];
+const EDIT: Cmd[] = ['move', 'copy', 'rotate', 'mirror', 'scale', 'stretch', 'offset', 'trim', 'extend', 'fillet', 'array', 'explode', 'ed', 'matchprop', 'erase', 'chamfer', 'break', 'join', 'lengthen', 'pedit', 'align', 'divide', 'measure', 'block', 'draworder'];
 
 /** Màu gợi ý khi tạo layer mới (RGB). */
 export const LAYER_COLORS = [0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0xffffff, 0xff7f00, 0x808080];

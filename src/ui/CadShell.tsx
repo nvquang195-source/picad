@@ -20,15 +20,18 @@ import { LINETYPE_NAME } from '../sketch/render';
 import { STD_COLORS } from './PropsPanel';
 
 /** Tên nút trên ribbon (giữ tên lệnh tiếng Anh quen thuộc với người dùng CAD). */
-const RB_NAME: Record<Cmd, string> = {
+const RB: Partial<Record<Cmd, string>> = {
   line: 'Line', pline: 'Polyline', rect: 'Rectangle', polygon: 'Polygon', circle: 'Circle', arc: 'Arc', text: 'Text',
   dimlin: 'Linear', dimali: 'Aligned', move: 'Move', copy: 'Copy', rotate: 'Rotate', mirror: 'Mirror', scale: 'Scale',
   offset: 'Offset', trim: 'Trim', extend: 'Extend', fillet: 'Fillet', explode: 'Explode', erase: 'Erase',
   stretch: 'Stretch', array: 'Array', hatch: 'Hatch', matchprop: 'Match', dimrad: 'Radius', dimdia: 'Diameter', dimang: 'Angular',
   dimcont: 'Continue', leader: 'Leader', paste: 'Paste', grip: 'Grip', window: 'Window', ed: 'Edit text',
+  layiso: 'Isolate', layoff: 'Off', laylck: 'Lock', layulk: 'Unlock', laymcur: 'Make current',
+  block: 'Create', insert: 'Insert', dimbase: 'Baseline', draworder: 'Order', revcloud: 'Rev cloud', mtext: 'Mtext', pedit: 'Edit pline',
 };
+const RB_NAME = new Proxy(RB, { get: (t, k) => t[k as Cmd] ?? (CMDS[k as Cmd] ? CMDS[k as Cmd].name[0] + CMDS[k as Cmd].name.slice(1).toLowerCase() : String(k)) }) as Record<Cmd, string>;
 
-export type CadTab = 'home' | 'annotate' | 'view' | 'output';
+export type CadTab = 'home' | 'more' | 'annotate' | 'view' | 'output';
 
 export interface CadActions {
   run(c: Cmd): void;
@@ -42,10 +45,12 @@ export interface CadActions {
   redo(): void;
   zoom(f: number): void;
   zoomExtents(): void;
-  panel(p: 'layers' | 'search' | 'settings' | 'shortcuts' | 'about' | 'results' | 'export' | 'newlayer' | 'dimstyle' | 'plot'): void;
+  panel(p: 'layers' | 'search' | 'settings' | 'shortcuts' | 'about' | 'results' | 'export' | 'newlayer' | 'dimstyle' | 'plot' | 'qselect'): void;
   /** Bật / tắt bảng thuộc tính. */
   props(): void;
   copy(cut?: boolean): void;
+  /** Chạy một lệnh gõ chữ (LAYON, QSELECT…). */
+  text(s: string): void;
   guide(): void;
   capture(): void;
   theme(): void;
@@ -168,7 +173,7 @@ export function CadTop(p: {
         <button class="qa" onClick={a.close} title="Đóng bản vẽ, về trang đầu"><IconHome /></button>
       </div>
       <nav class="cad-tabs">
-        {([['home', 'Home'], ['annotate', 'Annotate'], ['view', 'View'], ['output', 'Output']] as [CadTab, string][]).map(([k, n]) => (
+        {([['home', 'Home'], ['more', 'Thêm lệnh'], ['annotate', 'Annotate'], ['view', 'View'], ['output', 'Output']] as [CadTab, string][]).map(([k, n]) => (
           <button class={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{n}</button>
         ))}
         <span class="grow" />
@@ -196,8 +201,9 @@ export function CadTop(p: {
               <div class="rb-col k3">{cmdBtn('dimrad')}{cmdBtn('dimang')}{cmdBtn('leader')}</div>
             </Panel>
             <Panel name="Layers">
-              <Big icon={<IconLayers />} label="Layer" title="Bảng layer – bật/tắt layer (LA)" onClick={() => a.panel('layers')} />
+              <Big icon={<IconLayers />} label="Layer" title="Bảng layer – bật/tắt, khoá, đổi màu, đổi tên, xoá layer (LA)" onClick={() => a.panel('layers')} />
               <div class="rb-col wide">{layerSel}{colorSel}{ltSel}</div>
+              <div class="rb-col k1">{cmdBtn('layiso')}{cmdBtn('layoff')}{cmdBtn('laylck')}</div>
             </Panel>
             <Panel name="Properties">
               <div class="rb-col k3">
@@ -224,6 +230,40 @@ export function CadTop(p: {
                 <Small icon={<IconCursor />} label="Thông tin" title="Nhấp vào đối tượng của bản vẽ gốc để xem thông tin (LIST)"
                   on={!p.drawMode && p.mode === 'inspect'} onClick={a.inspect} />
                 <Small icon={<IconFit />} label="Extents" title="Xem toàn bộ bản vẽ (Z → E, hoặc nhấp đúp nút giữa)" onClick={a.zoomExtents} />
+              </div>
+            </Panel>
+          </>
+        )}
+        {tab === 'more' && (
+          <>
+            <Panel name="Draw">
+              <div class="rb-col">{cmdBtn('ellipse')}{cmdBtn('spline')}{cmdBtn('point')}</div>
+              <div class="rb-col">{cmdBtn('xline')}{cmdBtn('ray')}{cmdBtn('donut')}</div>
+              <div class="rb-col">{cmdBtn('revcloud')}{cmdBtn('mtext')}{cmdBtn('dimbase')}</div>
+            </Panel>
+            <Panel name="Modify">
+              <div class="rb-col">{cmdBtn('chamfer')}{cmdBtn('break')}{cmdBtn('join')}</div>
+              <div class="rb-col">{cmdBtn('lengthen')}{cmdBtn('pedit')}{cmdBtn('align')}</div>
+              <div class="rb-col">{cmdBtn('divide')}{cmdBtn('measure')}{cmdBtn('draworder')}</div>
+            </Panel>
+            <Panel name="Block">
+              {cmdBtn('insert', true)}
+              {cmdBtn('block', true)}
+            </Panel>
+            <Panel name="Layers">
+              <div class="rb-col">{cmdBtn('layiso')}{cmdBtn('layoff')}{cmdBtn('laylck')}</div>
+              <div class="rb-col">
+                <Small icon={<IconLayers />} label="Unisolate" title="LAYUNISO – hiện lại các layer đã ẩn khi cô lập" onClick={() => a.text('layuniso')} />
+                <Small icon={<IconLayers />} label="All on" title="LAYON – hiện tất cả layer" onClick={() => a.text('layon')} />
+                {cmdBtn('layulk')}
+              </div>
+              <div class="rb-col">{cmdBtn('laymcur')}</div>
+            </Panel>
+            <Panel name="Select">
+              <div class="rb-col">
+                <Small icon={<IconCursor />} label="Quick select" title="QSELECT – chọn nhanh theo loại đối tượng và layer" onClick={() => a.panel('qselect')} />
+                <Small icon={<IconCopy />} label="Select similar" title="SELECTSIMILAR (SS) – chọn mọi đối tượng cùng loại, cùng layer với đối tượng đang chọn" onClick={() => a.text('selectsimilar')} />
+                <Small icon={<IconSearch />} label="Find / replace" title="FIND – tìm chữ và thay thế" onClick={() => a.panel('search')} />
               </div>
             </Panel>
           </>
@@ -354,6 +394,9 @@ export function CadBottom(p: {
         <span class="cad-chip">{paper ? 'PAPER' : 'MODEL'}</span>
         <button class={'cad-toggle' + (t.ortho ? ' on' : '')} onClick={p.onOrtho} title="Ortho – chỉ vẽ ngang/đứng (F8)">ORTHO</button>
         <button class={'cad-toggle' + (t.polar && !t.ortho ? ' on' : '')} onClick={p.onPolar} title="Polar tracking – bám theo các góc chẵn khi vẽ (F10)">POLAR</button>
+        <button class={'cad-toggle' + (t.grid ? ' on' : '')} onClick={() => { t.grid = !t.grid; p.viewer.requestRender(); p.onChange(); }} title="Lưới chấm (F7)">GRID</button>
+        <button class={'cad-toggle' + (t.gridSnap ? ' on' : '')} onClick={() => { t.gridSnap = !t.gridSnap; p.onChange(); }} title="Bắt con trỏ vào lưới (F9)">SNAP</button>
+        <button class={'cad-toggle' + (t.otrack ? ' on' : '')} onClick={() => { t.otrack = !t.otrack; p.onChange(); }} title="Object Snap Tracking – dừng chuột trên một điểm bắt rồi kéo ngang / đứng để dóng (F11)">OTRACK</button>
         <select class="cad-polar" value={String(t.polarStep)} title="Bước góc của Polar tracking"
           onChange={(e) => { t.polarStep = Number((e.target as HTMLSelectElement).value); t.polar = true; (e.target as HTMLSelectElement).blur(); p.onChange(); }}>
           {[90, 45, 30, 15].map((n) => <option value={String(n)}>{n}°</option>)}

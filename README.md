@@ -2,7 +2,7 @@
 
 **Xem bản vẽ DWG/DXF, đo khoảng cách, diện tích, góc và vẽ thêm bằng lệnh như AutoCAD — trên iPhone, Samsung/Android và máy tính.**
 
-Tác giả: **Nguyễn Văn Quang** · Phiên bản 3.1.0
+Tác giả: **Nguyễn Văn Quang** · Phiên bản 3.2.0
 
 PiCAD là ứng dụng web cài được như app (PWA). Mở một lần, cài lên màn hình chính, sau đó dùng được cả khi không có mạng. File bản vẽ được đọc ngay trên máy và **không gửi lên đâu cả**.
 
@@ -11,6 +11,29 @@ PiCAD là ứng dụng web cài được như app (PWA). Mở một lần, cài 
 ![Ảnh màn hình: trang đầu, đo khoảng cách có kính lúp, đo diện tích, layout, giao diện sáng](docs/screenshots.png)
 
 ---
+
+## Có gì mới ở bản Pro 3.2 — bổ sung các chức năng cơ bản còn thiếu so với AutoCAD
+
+**Trợ giúp đặt điểm**
+- **Object Snap Tracking (F11)**: dừng chuột ¼ giây trên một điểm bắt (hiện dấu +) rồi kéo ngang / đứng để dóng; dóng từ hai điểm cho giao của hai đường dóng.
+- Bắt **tiếp tuyến**; giữa lệnh gõ `FROM` (lệch từ điểm gốc), `M2P` (giữa hai điểm), `END MID CEN INT PER TAN NEA QUA` (chỉ bắt một kiểu cho lần nhấp kế).
+- **Lưới** (F7), **bắt vào lưới** (F9), chữ đang gõ hiện cạnh con trỏ (F12).
+
+**Layer**: khoá / mở khoá, đổi màu, đổi tên, xoá, đặt hiện hành ngay trong bảng layer; lệnh `LAYISO`, `LAYUNISO`, `LAYOFF`, `LAYON`, `LAYLCK`, `LAYULK`, `LAYMCUR`. Trạng thái layer được nhớ theo từng file và ghi vào DXF.
+
+**Block**: `BLOCK` (B) gom các đối tượng đang chọn thành block có tên; `INSERT` (I) chèn lại với tỉ lệ, góc xoay.
+
+**Lệnh vẽ / sửa mới**: `CHAMFER`, `BREAK`, `JOIN`, `LENGTHEN`, `PEDIT`, `ALIGN`, `DIVIDE`, `MEASURE`, `DRAWORDER`, `ELLIPSE`, `SPLINE`, `XLINE`, `RAY`, `POINT`, `DONUT`, `REVCLOUD`, `MTEXT`, `DIMBASELINE`; đường tròn `2P` / `3P`; cung cho tâm trước; `EXTEND` kéo dài được cung.
+
+**Hatch**: nhấp vào vùng kín tạo bởi các nét rời (không cần polyline kín), tự trừ các đảo bên trong; thêm mẫu ANSI32, ANSI37, lưới vuông, bê tông.
+
+**Chọn và tìm**: `QSELECT` chọn nhanh theo loại / layer, `SS` chọn tương tự, `FIND` tìm và thay chữ.
+
+**In**: bảng nét bút — mỗi màu (7 màu chuẩn + màu khác) một bề dày nét, giống CTB.
+
+**Máy tính**: tab nhiều bản vẽ (bấm để chuyển, mỗi bản tự lưu), menu chuột phải (bật trong Options), lệnh tắt riêng (`CC=COPY`…), tab ribbon **Thêm lệnh**.
+
+**Chưa làm được** (nói rõ để khỏi mất công tìm): ghi file DWG (chỉ xuất DXF), PDF dạng vector, tạo Layout / Viewport mới, BEDIT và thuộc tính block (attribute), polyline có đoạn cung hoặc bề rộng, FILLET trên cung / polyline, đường tròn TTR, MLINE, TABLE, QDIM, nhiều kiểu kích thước có tên, sửa hatch đã tô, kiểu chữ (STYLE), Xref / ảnh / PDF underlay, UCS, lineweight theo từng đối tượng, LISP, Sheet Set, annotative, 3D.
 
 ## Có gì mới ở bản Pro 3.1 — thao tác chuột và dòng lệnh giống AutoCAD hơn
 
@@ -162,7 +185,7 @@ Mở app một lần khi có mạng là đủ. Sau đó app chạy được khi 
 Ngoài bản web, PiCAD còn có file **APK** để cài thẳng lên Android (8.0 trở lên). Bản APK chứa sẵn toàn bộ app, kể cả bộ đọc DWG, nên **không cần mạng** và cũng không cần đưa web lên đâu.
 
 **Cách cài:**
-1. Gửi file `PiCAD-3.1.0.apk` sang điện thoại (Zalo, Google Drive, cáp USB…).
+1. Gửi file `PiCAD-3.2.0.apk` sang điện thoại (Zalo, Google Drive, cáp USB…).
 2. Mở file đó. Nếu máy hỏi, cho phép **Cài ứng dụng không rõ nguồn gốc** với ứng dụng đang dùng để mở (Zalo, Files…).
 3. Nếu Google Play Protect cảnh báo “ứng dụng chưa được quét”, chọn **Chi tiết → Vẫn cài đặt**. Cảnh báo này xuất hiện vì app không tải từ CH Play.
 
@@ -171,7 +194,7 @@ Trong app Android:
 - Nút **Chụp ảnh** mở bảng chia sẻ của Android để gửi ngay qua Zalo, Messenger.
 - Nút **Back** sẽ lần lượt đóng bảng đang mở, rồi về trang đầu, rồi mới thoát app.
 
-Bản 3.1.0 được ký bằng cùng khoá với các bản trước nên **cài đè lên được, không mất dữ liệu**.
+Bản 3.2.0 được ký bằng cùng khoá với các bản trước nên **cài đè lên được, không mất dữ liệu**.
 
 **Build lại APK** (cần JDK 21 và Android SDK; xem thêm `capacitor.config.json` và thư mục `android/`):
 
@@ -185,11 +208,11 @@ npm run android    # → android/app/build/outputs/apk/release/app-release.apk
 
 ## Bản cài máy tính Windows
 
-- **`PiCAD-Setup-3.1.0.exe`** (khoảng 4 MB): bộ cài cho Windows 10/11. Không cần quyền quản trị: app cài vào thư mục của người dùng, tạo biểu tượng trên Desktop và Start Menu. Gỡ trong *Cài đặt → Ứng dụng*.
+- **`PiCAD-Setup-3.2.0.exe`** (khoảng 4 MB): bộ cài cho Windows 10/11. Không cần quyền quản trị: app cài vào thư mục của người dùng, tạo biểu tượng trên Desktop và Start Menu. Gỡ trong *Cài đặt → Ứng dụng*.
   - PiCAD mở trong một cửa sổ riêng của **Microsoft Edge**, trình duyệt có sẵn trên Windows 10/11 (nếu không có Edge thì dùng Chrome). App chạy hoàn toàn trên máy, không cần mạng, không gửi bản vẽ đi đâu.
   - Nếu Windows SmartScreen báo *"Windows đã bảo vệ máy tính của bạn"*, bấm **Thông tin thêm → Vẫn chạy**. Cảnh báo này xuất hiện vì file cài chưa có chữ ký số mua từ hãng.
   - Sau khi cài, chuột phải vào file `.dwg`/`.dxf` → **Mở bằng → PiCAD**. App chỉ thêm vào danh sách *Mở bằng*, không giành quyền mở mặc định của AutoCAD.
-- **`PiCAD-3.1.0-Windows-khong-can-cai.zip`**: chỉ có một file `PiCAD.exe`. Giải nén rồi bấm đúp là chạy, dùng được cả trên máy không cho cài phần mềm.
+- **`PiCAD-3.2.0-Windows-khong-can-cai.zip`**: chỉ có một file `PiCAD.exe`. Giải nén rồi bấm đúp là chạy, dùng được cả trên máy không cho cài phần mềm.
 
 Build lại: `npm run desktop` (cần Go và NSIS) → thư mục `desktop-out/`. Mã nguồn của bản máy tính nằm trong `desktop/`:
 - `lite/main.go`: PiCAD.exe nhúng sẵn giao diện, chạy máy chủ nội bộ 127.0.0.1:51730 và mở cửa sổ Edge.
@@ -268,7 +291,7 @@ Một số điểm kỹ thuật:
 - Không đọc được DWG đời R12 trở về trước và DXF dạng nhị phân. Hãy lưu lại bằng phiên bản CAD mới hơn.
 - Chữ dùng font Roboto, nên không giống hệt font SHX trong CAD.
 - Chưa có đo trên file PDF.
-- Phần vẽ (Pro): chưa sửa trực tiếp đối tượng của bản vẽ gốc; chưa có hatch, block, kiểu nét, fillet/chamfer, array, kéo grip; polyline chưa có đoạn cong; chưa ghi file DWG (xuất DXF).
+- Phần vẽ (Pro): chưa ghi file DWG (chỉ xuất DXF); PDF in ra là ảnh, chưa phải vector; polyline chưa có đoạn cong / bề rộng; chưa tạo Layout / Viewport; chưa có BEDIT, attribute, Xref, UCS, TABLE, MLINE — xem danh sách đầy đủ ở mục bản 3.2.
 - File rất lớn (hơn 50 MB) có thể làm điện thoại cấu hình yếu bị chậm hoặc hết bộ nhớ.
 
 ---

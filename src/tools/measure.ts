@@ -34,7 +34,7 @@ export interface MeasureCallbacks {
 }
 
 export const SNAP_DEFAULT: Record<SnapType, boolean> = {
-  end: true, mid: true, center: true, quad: true, int: true, perp: true, near: true, node: true, ins: false,
+  end: true, mid: true, center: true, quad: true, int: true, perp: true, tan: true, near: true, node: true, ins: false,
 };
 
 export const HANDLE_OFFSET = 70; // px: tay cầm nằm dưới điểm để ngón tay không che
@@ -578,6 +578,10 @@ export function drawSnapMarker(ctx: CanvasRenderingContext2D, x: number, y: numb
       ctx.moveTo(x - r, y - r); ctx.lineTo(x - r, y + r); ctx.lineTo(x + r, y + r);
       ctx.moveTo(x - r, y); ctx.lineTo(x, y); ctx.lineTo(x, y + r);
       break;
+    case 'tan':
+      ctx.arc(x, y + r * 0.25, r * 0.75, 0, Math.PI * 2);
+      ctx.moveTo(x - r, y - r * 0.5); ctx.lineTo(x + r, y - r * 0.5);
+      break;
     case 'near':
       ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y - r); ctx.lineTo(x - r, y + r); ctx.lineTo(x + r, y + r); ctx.closePath();
       break;
@@ -597,5 +601,5 @@ export function drawSnapMarker(ctx: CanvasRenderingContext2D, x: number, y: numb
 
 export const SNAP_LABEL: Record<SnapType, string> = {
   end: 'Điểm mút', mid: 'Trung điểm', center: 'Tâm', quad: 'Góc phần tư', int: 'Giao điểm',
-  perp: 'Vuông góc', near: 'Điểm gần nhất', node: 'Điểm nút', ins: 'Điểm chèn',
+  perp: 'Vuông góc', tan: 'Tiếp tuyến', near: 'Điểm gần nhất', node: 'Điểm nút', ins: 'Điểm chèn',
 };

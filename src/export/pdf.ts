@@ -2,6 +2,7 @@
  * Xuất PDF đúng tỉ lệ: trang có đúng kích thước khổ giấy (mm), bản vẽ được dựng thành ảnh độ phân giải cao
  * (chia mảnh để điện thoại cũng làm được) rồi đặt lên trang.
  */
+import { penIndex } from '../model/aci';
 import type { Bounds } from '../model/types';
 import type { Viewer } from '../render/viewer';
 
@@ -24,6 +25,8 @@ export interface PlotOptions {
   mono: boolean;
   /** Lề giấy (mm) khi in vừa khổ. */
   margin?: number;
+  /** Bề dày nét (mm) theo màu: [màu khác, đỏ, vàng, lục, lam nhạt, lam, tím, trắng/đen]; không có = đều nét 0,18 mm. */
+  pens?: number[];
 }
 
 export interface PlotLayout {
@@ -120,6 +123,8 @@ export async function plotPdf(v: Viewer, o: PlotOptions): Promise<{ blob: Blob; 
   const pxW = Math.round((L.pw / 25.4) * dpi), pxH = Math.round((L.ph / 25.4) * dpi);
   // nét dày khoảng 0,18 mm trên giấy
   const k = Math.max(1, Math.round((dpi * 0.18) / 25.4));
+  const pens = o.pens;
+  const penPx = pens ? (c: number) => Math.max(1, ((pens[penIndex(c)] ?? 0.18) * dpi) / 25.4) : null;
   const raw: { x: number; y: number; w: number; h: number; bytes: Uint8Array; canvasJpeg?: Promise<Uint8Array> }[] = [];
   const canDeflate = typeof CompressionStream !== 'undefined';
   v.renderTiles(L.page, pxW, pxH, k, 2048, (c, x, y, w, h) => {
@@ -141,7 +146,7 @@ export async function plotPdf(v: Viewer, o: PlotOptions): Promise<{ blob: Blob; 
       for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
       raw.push({ x, y, w, h, bytes: u });
     }
-  });
+  }, penPx);
   const imgs: Img[] = [];
   for (const r of raw) {
     if (!o.mono && !canDeflate) { imgs.push({ x: r.x, y: r.y, w: r.w, h: r.h, data: r.bytes, gray: false, filter: 'DCTDecode' }); continue; }

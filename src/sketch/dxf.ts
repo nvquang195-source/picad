@@ -50,6 +50,9 @@ export interface DxfOptions {
   insunits: number;
   /** Xuất kèm bản vẽ gốc (đã phá khối; bỏ qua các đối tượng đã xoá / đã sửa). */
   base?: Space | null;
+  /** Tên các layer đang tắt / đang khoá (ghi vào bảng LAYER). */
+  off?: string[];
+  locked?: string[];
 }
 
 /** Kiểu nét của PiCAD → tên và mẫu LTYPE của DXF (độ dài tính theo đơn vị bản vẽ, nhân với cao chữ). */
@@ -109,8 +112,8 @@ export function writeDxf(o: DxfOptions): string {
   g(0, 'ENDTAB');
   g(0, 'TABLE'); g(2, 'LAYER'); g(70, String(used.size));
   for (const name of used) {
-    g(0, 'LAYER'); g(2, dxfText(name)); g(70, '0');
-    g(62, String(nearestAci(colorByName.get(name) ?? FG_COLOR))); g(6, 'CONTINUOUS');
+    g(0, 'LAYER'); g(2, dxfText(name)); g(70, o.locked?.includes(name) ? '4' : '0');
+    g(62, String((o.off?.includes(name) ? -1 : 1) * nearestAci(colorByName.get(name) ?? FG_COLOR))); g(6, 'CONTINUOUS');
   }
   g(0, 'ENDTAB');
   g(0, 'TABLE'); g(2, 'STYLE'); g(70, '1');

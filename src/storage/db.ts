@@ -16,6 +16,9 @@ export interface FileState {
   space: number;
   views: Record<number, { cx: number; cy: number; s: number }>;
   hidden: string[];
+  locked?: string[];
+  /** Màu layer do người dùng đổi (tên → màu). */
+  colors?: Record<string, number>;
 }
 
 const MAX_FILES = 10;

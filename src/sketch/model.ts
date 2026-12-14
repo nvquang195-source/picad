@@ -81,7 +81,11 @@ export interface SketchData {
   hidden?: number[];
   /** Số đối tượng của bản vẽ gốc lúc lưu – để biết `hidden` còn khớp không. */
   baseN?: number;
+  /** Block do người dùng định nghĩa (toạ độ quanh điểm gốc 0,0). */
+  blocks?: BlockDef[];
 }
+
+export interface BlockDef { name: string; items: GItem[] }
 
 /* ------------------------------ hình học ------------------------------ */
 
@@ -839,33 +843,34 @@ export function loopOf(s: Shape): number[] | null {
   return null;
 }
 
-export type HatchPat = 'solid' | 'ansi31' | 'ansi37' | 'horiz' | 'vert';
+export type HatchPat = 'solid' | 'ansi31' | 'ansi32' | 'ansi37' | 'horiz' | 'vert' | 'net' | 'conc';
 export const HATCH_NAME: Record<HatchPat, string> = {
-  solid: 'SOLID – tô đặc', ansi31: 'ANSI31 – gạch chéo 45°', ansi37: 'ANSI37 – gạch chéo đan', horiz: 'Gạch ngang', vert: 'Gạch đứng',
+  solid: 'SOLID – tô đặc', ansi31: 'ANSI31 – gạch chéo 45°', ansi32: 'ANSI32 – gạch chéo kép (thép)', ansi37: 'ANSI37 – gạch chéo đan', horiz: 'Gạch ngang', vert: 'Gạch đứng', net: 'NET – lưới ô vuông', conc: 'AR-CONC – bê tông (gần đúng)',
 };
 
 /** Các đoạn song song (góc ang, cách nhau gap) nằm trong đa giác. */
-function hatchLines(loop: number[], ang: number, gap: number, out: GItem[]) {
+function hatchLines(loops: number[][], ang: number, gap: number, out: GItem[]) {
   const c = Math.cos(ang), sn = Math.sin(ang);
-  // đổi sang hệ toạ độ có trục u dọc theo nét gạch
-  const n = loop.length / 2;
-  const U: number[] = [], V: number[] = [];
+  // đổi sang hệ toạ độ có trục u dọc theo nét gạch; mỗi cạnh: u1,v1,u2,v2
+  const E: number[] = [];
   let vmin = Infinity, vmax = -Infinity;
-  for (let i = 0; i < n; i++) {
-    const x = loop[2 * i], y = loop[2 * i + 1];
-    U.push(x * c + y * sn);
-    const v = -x * sn + y * c;
-    V.push(v);
-    if (v < vmin) vmin = v;
-    if (v > vmax) vmax = v;
+  for (const loop of loops) {
+    const n = loop.length / 2;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const x1 = loop[2 * i], y1 = loop[2 * i + 1], x2 = loop[2 * j], y2 = loop[2 * j + 1];
+      const v1 = -x1 * sn + y1 * c, v2 = -x2 * sn + y2 * c;
+      E.push(x1 * c + y1 * sn, v1, x2 * c + y2 * sn, v2);
+      if (v1 < vmin) vmin = v1;
+      if (v1 > vmax) vmax = v1;
+    }
   }
   if (!(gap > 0) || (vmax - vmin) / gap > 4000) return;
   for (let v = Math.ceil(vmin / gap) * gap; v <= vmax; v += gap) {
     const xs: number[] = [];
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      const v1 = V[i], v2 = V[j];
-      if ((v1 <= v && v2 > v) || (v2 <= v && v1 > v)) xs.push(U[i] + ((v - v1) / (v2 - v1)) * (U[j] - U[i]));
+    for (let k = 0; k < E.length; k += 4) {
+      const v1 = E[k + 1], v2 = E[k + 3];
+      if ((v1 <= v && v2 > v) || (v2 <= v && v1 > v)) xs.push(E[k] + ((v - v1) / (v2 - v1)) * (E[k + 2] - E[k]));
     }
     xs.sort((a, b) => a - b);
     for (let k = 0; k + 1 < xs.length; k += 2) {
@@ -875,22 +880,37 @@ function hatchLines(loop: number[], ang: number, gap: number, out: GItem[]) {
   }
 }
 
-/** Tạo vùng tô cho một đa giác kín. `gap` = khoảng cách nét gạch (đơn vị bản vẽ). */
-export function hatchShape(loop: number[], pat: HatchPat, gap: number): Shape | null {
+/** Tạo vùng tô cho một đa giác kín (trừ các đảo `holes`). `gap` = khoảng cách nét gạch (đơn vị bản vẽ). */
+export function hatchShape(loop: number[], pat: HatchPat, gap: number, holes: number[][] = []): Shape | null {
   if (loop.length < 6) return null;
   if (pat === 'solid') {
-    const idx = earcut(loop);
+    const flat = loop.slice(), hi: number[] = [];
+    for (const h of holes) { hi.push(flat.length / 2); for (const v of h) flat.push(v); }
+    const idx = earcut(flat, hi);
     if (!idx.length) return null;
     const pts: number[] = [];
-    for (const i of idx) pts.push(loop[2 * i], loop[2 * i + 1]);
+    for (const i of idx) pts.push(flat[2 * i], flat[2 * i + 1]);
     return { t: 'fill', pts };
   }
   const items: GItem[] = [];
-  if (pat === 'ansi31') hatchLines(loop, Math.PI / 4, gap, items);
-  else if (pat === 'ansi37') { hatchLines(loop, Math.PI / 4, gap, items); hatchLines(loop, -Math.PI / 4, gap, items); }
-  else if (pat === 'horiz') hatchLines(loop, 0, gap, items);
-  else hatchLines(loop, Math.PI / 2, gap, items);
+  const L = [loop, ...holes];
+  const add = (a: number, k = 1) => hatchLines(L, a, gap * k, items);
+  switch (pat) {
+    case 'ansi31': add(Math.PI / 4); break;
+    case 'ansi37': add(Math.PI / 4); add(-Math.PI / 4); break;
+    case 'horiz': add(0); break;
+    case 'vert': add(Math.PI / 2); break;
+    case 'ansi32': add(Math.PI / 4, 2); { const n = items.length; hatchLines(L.map((l) => shiftLoop(l, gap * 0.35)), Math.PI / 4, gap * 2, items); void n; } break;
+    case 'net': add(0); add(Math.PI / 2); break;
+    case 'conc': add(Math.PI / 4, 3); add(Math.PI / 4 + 0.35, 5); add(-Math.PI / 3, 7); break;
+  }
   return items.length ? { t: 'group', items, name: 'HATCH' } : null;
+}
+
+/** Dịch đa giác theo phương vuông góc với nét 45° (để tạo nét kép của ANSI32). */
+function shiftLoop(l: number[], d: number): number[] {
+  const k = d / Math.SQRT2;
+  return l.map((v, i) => (i % 2 === 0 ? v + k : v - k));
 }
 
 /* ------------------------------ tài liệu ------------------------------ */
@@ -903,6 +923,8 @@ export class Sketch {
   baseN = 0;
   /** Layer do người dùng tạo thêm (layer của bản vẽ gốc không nằm ở đây). */
   layers: { name: string; color: number }[] = [];
+  /** Block do người dùng định nghĩa (lệnh BLOCK), để INSERT chèn lại. */
+  blocks: BlockDef[] = [];
   curLayer = '0';
   /** Chiều cao chữ / kích thước (đơn vị bản vẽ); 0 = chưa đặt. */
   textH = 0;
@@ -1060,10 +1082,49 @@ export class Sketch {
     return true;
   }
 
+  /** Định nghĩa (hoặc định nghĩa lại) một block. */
+  defineBlock(name: string, items: GItem[]) {
+    this.blocks = [...this.blocks.filter((b) => b.name.toLowerCase() !== name.toLowerCase()), { name, items }];
+    this.touch();
+  }
+
+  /** Đưa các đối tượng lên trên cùng / xuống dưới cùng (trong các nét vẽ thêm). */
+  reorder(ids: Iterable<number>, front: boolean) {
+    const set = new Set(ids);
+    const a = this.ents.filter((e) => set.has(e.id)), b = this.ents.filter((e) => !set.has(e.id));
+    if (!a.length) return;
+    this.commit(front ? [...b, ...a] : [...a, ...b]);
+  }
+
+  /** Đổi tên layer trên mọi đối tượng vẽ thêm (không hoàn tác được – xoá lịch sử hoàn tác). */
+  renameLayer(old: string, name: string) {
+    this.ents = this.ents.map((e) => (e.layer === old ? { ...e, layer: name } : e));
+    this.layers = this.layers.map((l) => (l.name === old ? { ...l, name } : l));
+    if (this.curLayer === old) this.curLayer = name;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.touch();
+  }
+
+  /** Bỏ một layer do người dùng tạo (phải không còn đối tượng nào). */
+  removeLayer(name: string) {
+    this.layers = this.layers.filter((l) => l.name !== name);
+    this.undoStack = [];
+    this.redoStack = [];
+    this.touch();
+  }
+
+  setLayerColor(name: string, color: number) {
+    if (!this.layers.some((l) => l.name === name)) return;
+    this.layers = this.layers.map((l) => (l.name === name ? { ...l, color } : l));
+    this.touch();
+  }
+
   toJSON(): SketchData {
     const d: SketchData = { v: 1, ents: this.ents, layers: this.layers, curLayer: this.curLayer, textH: this.textH };
     if (this.dim.ar !== DIM_DEFAULT.ar || this.dim.pr !== DIM_DEFAULT.pr || this.dim.lf !== DIM_DEFAULT.lf) d.dim = { ...this.dim };
     if (this.hidden.size) { d.hidden = [...this.hidden]; d.baseN = this.baseN; }
+    if (this.blocks.length) d.blocks = this.blocks;
     return d;
   }
 
@@ -1076,12 +1137,14 @@ export class Sketch {
     this.baseN = baseN;
     let ok = true;
     this.layers = [];
+    this.blocks = [];
     this.textH = 0;
     this.dim = { ...DIM_DEFAULT };
     this.nextId = 1;
     if (d && d.v === 1 && Array.isArray(d.ents)) {
       this.ents = d.ents.filter((e) => e && e.shape && typeof e.shape.t === 'string');
       this.layers = Array.isArray(d.layers) ? d.layers : [];
+      this.blocks = Array.isArray(d.blocks) ? d.blocks.filter((b) => b && typeof b.name === 'string' && Array.isArray(b.items)) : [];
       if (d.curLayer) this.curLayer = d.curLayer;
       this.textH = d.textH && d.textH > 0 ? d.textH : 0;
       if (d.dim && typeof d.dim.ar === 'number') this.dim = { ar: d.dim.ar | 0, pr: Number.isFinite(d.dim.pr) ? d.dim.pr : -1, lf: d.dim.lf > 0 ? d.dim.lf : 1 };

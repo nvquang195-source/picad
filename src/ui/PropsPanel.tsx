@@ -265,7 +265,16 @@ export function DimStylePanel(p: { tool: DrawTool; onChange: () => void; onApply
 export interface PlotState {
   paper: string; landscape: boolean; area: 'extents' | 'view' | 'window'; scale: number; unitMm: number; mono: boolean;
   window: Bounds | null;
+  /** In theo bảng nét bút (bề dày theo màu). */
+  usePens?: boolean;
+  /** mm: [màu khác, đỏ, vàng, lục, lam nhạt, lam, tím, trắng/đen] */
+  pens?: number[];
 }
+
+export const PEN_DEFAULT = [0.13, 0.13, 0.25, 0.18, 0.3, 0.35, 0.5, 0.18];
+const PEN_NAME = ['Màu khác', '1 Đỏ', '2 Vàng', '3 Lục', '4 Lam nhạt', '5 Lam', '6 Tím', '7 Trắng / đen'];
+const PEN_CSS = ['#888', '#ff0000', '#e6c800', '#00c000', '#00c8c8', '#0000ff', '#ff00ff', '#000'];
+const PEN_W = [0.05, 0.09, 0.13, 0.15, 0.18, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.6, 0.7, 0.8, 1, 1.2, 1.4, 2];
 
 export const PLOT_DEFAULT: PlotState = { paper: 'A3', landscape: true, area: 'extents', scale: 0, unitMm: 1, mono: true, window: null };
 const SCALES = [0, 1, 2, 5, 10, 20, 25, 50, 100, 125, 150, 200, 250, 500, 1000, 2000];
@@ -277,7 +286,8 @@ export function PlotPanel(p: {
   const st = p.state;
   const [custom, setCustom] = useState(!SCALES.includes(st.scale));
   const area = p.areaOf(st.area);
-  const o: PlotOptions | null = area ? { paper: st.paper, landscape: st.landscape, area, scale: st.scale, unitMm: st.unitMm, mono: st.mono } : null;
+  const pens = st.pens ?? PEN_DEFAULT;
+  const o: PlotOptions | null = area ? { paper: st.paper, landscape: st.landscape, area, scale: st.scale, unitMm: st.unitMm, mono: st.mono, pens: st.usePens ? pens : undefined } : null;
   const L = o ? plotLayout(o) : null;
   const up = (patch: Partial<PlotState>) => p.set({ ...st, ...patch });
   const ratio = L ? (L.ratio >= 10 ? Math.round(L.ratio * 10) / 10 : +L.ratio.toPrecision(3)) : 0;
@@ -328,6 +338,24 @@ export function PlotPanel(p: {
           <option value="1">Đen trắng (monochrome)</option><option value="0">Giữ màu của bản vẽ</option>
         </select>
       </Row>
+      <Row label="Bề dày nét">
+        <select value={st.usePens ? '1' : '0'} onChange={(e) => up({ usePens: (e.target as HTMLSelectElement).value === '1' })}>
+          <option value="0">Đều nét 0,18 mm</option><option value="1">Theo màu (bảng nét bút)</option>
+        </select>
+      </Row>
+      {st.usePens && (
+        <div class="pens">
+          {PEN_NAME.map((_, k) => { const i = (k + 1) % 8; return (
+            <label class="pen">
+              <i style={{ background: PEN_CSS[i] }} /><span>{PEN_NAME[i]}</span>
+              <select value={String(pens[i])} onChange={(e) => { const a = pens.slice(); a[i] = Number((e.target as HTMLSelectElement).value); up({ pens: a }); }}>
+                {(PEN_W.includes(pens[i]) ? PEN_W : [...PEN_W, pens[i]]).map((w) => <option value={String(w)}>{w.toFixed(2).replace('.', ',')} mm</option>)}
+              </select>
+            </label>
+          ); })}
+          <div class="pp-note">Giống bảng CTB của AutoCAD: màu nào in nét dày bấy nhiêu. Màu được xét là màu hiển thị của đối tượng (theo layer hoặc màu riêng).</div>
+        </div>
+      )}
       {L && area ? (
         <div class={'pp-note' + (L.fits ? '' : ' warn')}>
           Tỉ lệ thực: <b>1:{ratio}</b> · vùng in {f((area.maxX - area.minX) * L.k)} × {f((area.maxY - area.minY) * L.k)} mm trên giấy {L.pw} × {L.ph} mm.
