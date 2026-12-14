@@ -1,0 +1,74 @@
+{
+  "appId": "vn.nguyenvanquang.picad",
+  "productName": "PiCAD",
+  "copyright": "© Nguyễn Văn Quang",
+  "directories": {
+    "app": ".",
+    "output": "../dist",
+    "buildResources": "build-res"
+  },
+  "files": [
+    "**/*",
+    "!electron-builder.json",
+    "!node_modules/**"
+  ],
+  "asar": true,
+  "fileAssociations": [
+    {
+      "ext": "dwg",
+      "name": "Bản vẽ DWG",
+      "description": "Bản vẽ AutoCAD DWG",
+      "role": "Viewer"
+    },
+    {
+      "ext": "dxf",
+      "name": "Bản vẽ DXF",
+      "description": "Bản vẽ DXF",
+      "role": "Viewer"
+    }
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
+      },
+      {
+        "target": "portable",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "icon": "desktop/icon.png",
+    "artifactName": "PiCAD-${version}-${arch}-${target}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "PiCAD",
+    "artifactName": "PiCAD-Setup-${version}.${ext}"
+  },
+  "portable": {
+    "artifactName": "PiCAD-${version}-portable.${ext}"
+  },
+  "linux": {
+    "target": [
+      "AppImage"
+    ],
+    "icon": "desktop/icon.png",
+    "category": "Graphics"
+  },
+  "mac": {
+    "target": [
+      "dmg"
+    ],
+    "category": "public.app-category.graphics-design"
+  },
+  "npmRebuild": false
+}

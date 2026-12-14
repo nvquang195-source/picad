@@ -5,3 +5,5 @@ dist
 release
 dist-android
 *.jks
+dist-desktop
+desktop-out

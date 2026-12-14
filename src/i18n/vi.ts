@@ -3,6 +3,8 @@
 export const APP_NAME = 'PiCAD';
 export const AUTHOR = 'Nguyễn Văn Quang';
 export const APP_VERSION = '1.2.0';
+/** Địa chỉ bản web (GitHub Pages) để gửi cho bạn bè từ bản APK / bản cài máy tính. */
+export const WEB_URL = 'https://nvquang195-source.github.io/picad/';
 
 export const ENT_NAME: Record<string, string> = {
   LINE: 'Đường thẳng',

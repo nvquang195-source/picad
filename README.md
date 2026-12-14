@@ -108,6 +108,19 @@ npm run android    # → android/app/build/outputs/apk/release/app-release.apk
 
 ---
 
+## Bản cài máy tính Windows
+
+- **`PiCAD-Setup-1.2.0.exe`**: bộ cài cho Windows 10/11 (64-bit). Không cần quyền quản trị: app cài vào thư mục của người dùng, tạo biểu tượng trên Desktop và Start Menu. Gỡ trong *Cài đặt → Ứng dụng*.
+  - Nếu Windows SmartScreen báo *"Windows đã bảo vệ máy tính của bạn"*, bấm **Thông tin thêm → Vẫn chạy**. Cảnh báo này xuất hiện vì file cài chưa có chữ ký số mua từ hãng.
+  - Sau khi cài, chuột phải vào file `.dwg`/`.dxf` → **Mở bằng → PiCAD**. App chỉ thêm vào danh sách *Mở bằng*, không giành quyền mở mặc định của AutoCAD.
+- **`PiCAD-1.2.0-Windows-portable.zip`**: bản không cần cài. Giải nén rồi chạy `PiCAD.exe` (dùng được khi máy không cho cài phần mềm).
+
+App chạy hoàn toàn trên máy, không cần mạng.
+
+Build lại (cần Linux có `zip`, hoặc Windows): `npm run desktop` → thư mục `desktop-out/`. Mã nguồn của bản máy tính nằm trong `desktop/`: `main.cjs` (Electron), `installer.nsi` (bộ cài NSIS).
+
+---
+
 ## Chạy trên máy tính (dành cho người lập trình)
 
 Cần **Node.js 20 trở lên**.

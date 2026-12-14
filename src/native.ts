@@ -6,6 +6,10 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 
 export const NATIVE = Capacitor.isNativePlatform();
 
+/** Cầu nối do bản cài máy tính (Electron, desktop/preload.cjs) cung cấp. */
+interface DesktopBridge { onFile(cb: (name: string, data: Uint8Array) => void): void }
+export const DESKTOP = (window as unknown as { picadDesktop?: DesktopBridge }).picadDesktop ?? null;
+
 interface IntentFile { name?: string; path?: string; error?: string }
 interface PicadIntentPlugin {
   /** File được mở/chia sẻ lúc khởi động app. */
@@ -19,6 +23,11 @@ export async function listenNativeFiles(
   onFile: (name: string, data: ArrayBuffer) => void,
   onError: (msg: string) => void,
 ): Promise<void> {
+  if (DESKTOP) {
+    // bản cài máy tính (Electron): file .dwg/.dxf mở bằng PiCAD từ Explorer
+    DESKTOP.onFile((name, data) => onFile(name, data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer));
+    return;
+  }
   if (!NATIVE) return;
   const take = async (f: IntentFile) => {
     if (f.error) return onError(f.error);

@@ -7,7 +7,7 @@ import type { SnapType } from '../geometry/snap';
 import { loadDrawing } from '../parsers/load';
 import { Units, fmtAngle, fmtNum, UNIT_LABEL, type DispUnit, type DrawUnit } from '../model/units';
 import { cssColor } from '../model/aci';
-import { NATIVE, listenNativeFiles, nativeShareFile, onNativeBack } from '../native';
+import { DESKTOP, NATIVE, listenNativeFiles, nativeShareFile, onNativeBack } from '../native';
 import { stripVn, type VnEnc } from '../text/vn';
 import { runsToString } from '../text/mtext';
 import { textWidth } from '../render/text';
@@ -15,7 +15,7 @@ import {
   deleteFile, fileId, getKV, getState, listRecent, loadFile, putKV, putState, saveFile, touchFile, type RecentFile,
 } from '../storage/db';
 import {
-  APP_NAME, APP_VERSION, AUTHOR, ENT_NAME, ERR_DWG_HELP, MODE_HINT, MODE_HINT_MOUSE, MODE_NAME, SHORTCUTS,
+  APP_NAME, APP_VERSION, AUTHOR, ENT_NAME, ERR_DWG_HELP, MODE_HINT, MODE_HINT_MOUSE, MODE_NAME, SHORTCUTS, WEB_URL,
 } from '../i18n/vi';
 import {
   IconAngle, IconArea, IconCamera, IconCheck, IconClose, IconCopy, IconCursor, IconDist, IconDownload, IconFile, IconFit,
@@ -355,13 +355,11 @@ export function App() {
   function saveViewState() {
     const v = viewerRef.current, f = fileRef.current;
     if (!v || !f || !v.drawing) return;
+    // chụp trạng thái ngay (khi đóng bản vẽ, viewer bị xoá trước lúc getState trả về)
+    const space = v.spaceIdx, view = v.getView();
+    const hidden = v.drawing.layers.filter((_, i) => v.layerVisible[i] === false).map((l) => l.name);
     getState(f.id).then((old) => {
-      const views = { ...(old?.views ?? {}), [v.spaceIdx]: v.getView() };
-      putState(f.id, {
-        space: v.spaceIdx,
-        views,
-        hidden: v.drawing!.layers.filter((_, i) => v.layerVisible[i] === false).map((l) => l.name),
-      });
+      putState(f.id, { space, views: { ...(old?.views ?? {}), [space]: view }, hidden });
     });
   }
 
@@ -442,7 +440,7 @@ export function App() {
   const baseName = () => (fileRef.current?.name ?? 'ban-ve').replace(/\.(dwg|dxf)$/i, '');
 
   async function shareApp() {
-    const url = location.href.split(/[?#]/)[0];
+    const url = NATIVE || DESKTOP || !location.protocol.startsWith('http') ? WEB_URL : location.href.split(/[?#]/)[0];
     const text = `PiCAD – xem bản vẽ DWG/DXF và đo khoảng cách, diện tích ngay trên điện thoại, máy tính. Mở link bằng Safari (iPhone) hoặc Chrome (Samsung/Android, máy tính) rồi bấm "Thêm vào màn hình chính".`;
     try {
       if (navigator.share) { await navigator.share({ title: 'PiCAD', text, url }); return; }
@@ -579,7 +577,7 @@ export function App() {
             <MenuItem icon={<IconSettings />} label="Cài đặt" onClick={() => setPanel('settings')} />
             <MenuItem icon={<IconHelp />} label="Hướng dẫn sử dụng" onClick={() => { setPanel(null); setGuide(true); }} />
             {fine && <MenuItem icon={<IconKeyboard />} label="Phím tắt" onClick={() => setPanel('shortcuts')} />}
-            {!NATIVE && <MenuItem icon={<IconPhone />} label="Cài PiCAD lên điện thoại / máy tính" onClick={() => setPanel('install')} />}
+            {!NATIVE && !DESKTOP && <MenuItem icon={<IconPhone />} label="Cài PiCAD lên điện thoại / máy tính" onClick={() => setPanel('install')} />}
             {!NATIVE && <MenuItem icon={<IconSend />} label="Gửi PiCAD cho bạn bè" onClick={shareApp} />}
             <MenuItem icon={<IconInfo />} label="Giới thiệu PiCAD" onClick={() => setPanel('about')} />
             {drawing && <MenuItem icon={<IconHome />} label="Đóng bản vẽ" onClick={closeDrawing} />}
@@ -754,9 +752,9 @@ function Home(p: {
             )}
           </div>
 
-          {!NATIVE && (
+          {(!NATIVE || DESKTOP) && (
             <div class="card share-card">
-              {!STANDALONE && (
+              {!STANDALONE && !DESKTOP && (
                 <button class="row-btn" onClick={p.onInstall}>
                   <span class="rb-icon">{p.fine ? <IconMonitor /> : <IconPhone />}</span>
                   <span><b>Cài PiCAD như ứng dụng</b><small>Có biểu tượng trên màn hình, mở nhanh, dùng offline</small></span>

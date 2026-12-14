@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     preact(),
     VitePWA({
-      disable: mode === 'android',
+      disable: mode === 'android' || mode === 'desktop',
       strategies: 'injectManifest',
       srcDir: 'src',
       filename: 'sw.ts',
@@ -54,7 +54,7 @@ export default defineConfig(({ mode }) => ({
     }),
   ],
   worker: { format: 'es' },
-  // bản Android (Capacitor) đóng gói vào dist-android, không cần service worker
-  build: { target: 'es2020', chunkSizeWarningLimit: 2000, outDir: mode === 'android' ? 'dist-android' : 'dist' },
+  // bản Android (Capacitor) và bản máy tính (Electron) đóng gói sẵn, không cần service worker
+  build: { target: 'es2020', chunkSizeWarningLimit: 2000, outDir: mode === 'android' ? 'dist-android' : mode === 'desktop' ? 'dist-desktop' : 'dist' },
   test: { environment: 'node' },
 }) as any); // eslint-disable-line @typescript-eslint/no-explicit-any

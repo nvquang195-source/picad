@@ -9,7 +9,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "icons": "node scripts/make-icons.mjs",
-    "android": "vite build --mode android && cap sync android && cd android && ./gradlew assembleRelease"
+    "android": "vite build --mode android && cap sync android && cd android && ./gradlew assembleRelease",
+    "desktop": "node scripts/build-desktop.mjs --win",
+    "desktop:dev": "vite build --mode desktop && electron ."
   },
   "author": "Nguyễn Văn Quang",
   "license": "GPL-3.0-or-later",
@@ -33,6 +35,8 @@
     "@types/earcut": "^3.0.0",
     "@types/node": "^26.6.12",
     "@types/rbush": "^4.0.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "sharp": "^0.35.6",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
@@ -42,5 +46,6 @@
     "workbox-routing": "^7.4.1"
   },
   "private": true,
-  "type": "module"
+  "type": "module",
+  "main": "desktop/main.cjs"
 }
