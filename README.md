@@ -1,8 +1,8 @@
-# PiCAD
+# PiCAD Pro
 
-**Xem bản vẽ DWG/DXF và đo khoảng cách, diện tích, góc trên iPhone, Samsung/Android và máy tính.**
+**Xem bản vẽ DWG/DXF, đo khoảng cách, diện tích, góc và vẽ thêm bằng lệnh như AutoCAD — trên iPhone, Samsung/Android và máy tính.**
 
-Tác giả: **Nguyễn Văn Quang** · Phiên bản 1.2.0
+Tác giả: **Nguyễn Văn Quang** · Phiên bản 2.0.0
 
 PiCAD là ứng dụng web cài được như app (PWA). Mở một lần, cài lên màn hình chính, sau đó dùng được cả khi không có mạng. File bản vẽ được đọc ngay trên máy và **không gửi lên đâu cả**.
 
@@ -11,6 +11,25 @@ PiCAD là ứng dụng web cài được như app (PWA). Mở một lần, cài 
 ![Ảnh màn hình: trang đầu, đo khoảng cách có kính lúp, đo diện tích, layout, giao diện sáng](docs/screenshots.png)
 
 ---
+
+## Có gì mới ở bản Pro 2.0 — vẽ bằng lệnh như AutoCAD
+
+Bấm nút **Vẽ** trên thanh công cụ (hoặc **Bản vẽ mới** ở trang đầu để vẽ từ tờ giấy trắng).
+
+| Nhóm | Lệnh (gõ trên máy tính) |
+|---|---|
+| Vẽ | `L` đường thẳng · `PL` polyline · `REC` chữ nhật · `C` đường tròn (số = bán kính, `D` = đường kính) · `A` cung 3 điểm · `T` chữ · `DLI` kích thước ngang/đứng · `DAL` kích thước xiên |
+| Sửa | `M` di chuyển · `CO` sao chép · `RO` xoay · `MI` đối xứng · `SC` tỉ lệ · `O` song song (offset) · `TR` cắt · `EX` kéo dài · `X` phá khối · `E`/`Delete` xoá |
+| Chung | `Enter`/`Space`/chuột phải kết thúc hoặc lặp lệnh · `Esc` huỷ · `Ctrl+Z`/`Ctrl+Y` hoàn tác/làm lại · `F8` Ortho · `F3` bắt điểm · `Ctrl+A` chọn tất cả |
+
+- **Nhập chính xác**: `5000` (độ dài theo hướng con trỏ) · `3000,2000` (ΔX, ΔY so với điểm trước) · `#100,200` (toạ độ tuyệt đối) · `5000<45` (độ dài và góc).
+- **Bắt điểm** vào cả bản vẽ gốc lẫn nét vừa vẽ: điểm mút, trung điểm, tâm, giao điểm, vuông góc…
+- **Điện thoại**: chọn lệnh → chạm gần vị trí → kéo nút tròn để chỉnh (có kính lúp ×4) → **Đặt điểm**; nhập độ dài vào ô rồi bấm **OK**. Bật **Chọn vùng** để kéo khung chọn nhiều nét.
+- **Máy tính**: gõ lệnh và toạ độ thẳng từ bàn phím, nhấp chuột để đặt điểm, nhấp chỗ trống hai lần để chọn bằng khung (trái→phải: nằm trọn trong khung; phải→trái: chạm khung).
+- **Layer**: chọn layer đang vẽ, tạo layer mới có màu, đổi layer cho nét đang chọn.
+- **Lưu & xuất**: nét vẽ được lưu tự động trên máy theo từng bản vẽ. **Xuất DXF** (R12) mở được bằng AutoCAD và các phần mềm CAD khác; mở lại file đó bằng PiCAD vẫn sửa tiếp được.
+
+> Lưu ý: bản vẽ gốc (DWG/DXF đã mở) **không bị sửa** — bạn vẽ thêm lên trên và bắt điểm vào nó. Lệnh sửa chỉ áp dụng cho nét bạn vẽ. Khi xuất "DXF – cả bản vẽ", phần bản vẽ gốc được ghi ở dạng nét rời (không còn block, vùng tô đặc), kích thước ghi thành nét + chữ.
 
 ## Có gì mới ở bản 1.2
 - **Giao diện mới**: font Be Vietnam Pro, thanh đo gọn với biểu tượng, số đo to dễ đọc, thước tỉ lệ, đổi nhanh mm/cm/m, hướng dẫn 4 bước cho người mới.
@@ -87,7 +106,7 @@ Mở app một lần khi có mạng là đủ. Sau đó app chạy được khi 
 Ngoài bản web, PiCAD còn có file **APK** để cài thẳng lên Android (8.0 trở lên). Bản APK chứa sẵn toàn bộ app, kể cả bộ đọc DWG, nên **không cần mạng** và cũng không cần đưa web lên đâu.
 
 **Cách cài:**
-1. Gửi file `PiCAD-1.2.0.apk` sang điện thoại (Zalo, Google Drive, cáp USB…).
+1. Gửi file `PiCAD-2.0.0.apk` sang điện thoại (Zalo, Google Drive, cáp USB…).
 2. Mở file đó. Nếu máy hỏi, cho phép **Cài ứng dụng không rõ nguồn gốc** với ứng dụng đang dùng để mở (Zalo, Files…).
 3. Nếu Google Play Protect cảnh báo “ứng dụng chưa được quét”, chọn **Chi tiết → Vẫn cài đặt**. Cảnh báo này xuất hiện vì app không tải từ CH Play.
 
@@ -96,7 +115,7 @@ Trong app Android:
 - Nút **Chụp ảnh** mở bảng chia sẻ của Android để gửi ngay qua Zalo, Messenger.
 - Nút **Back** sẽ lần lượt đóng bảng đang mở, rồi về trang đầu, rồi mới thoát app.
 
-Bản 1.2.0 được ký bằng cùng khoá với 1.0.0 nên **cài đè lên được, không mất dữ liệu**.
+Bản 2.0.0 được ký bằng cùng khoá với 1.0.0 và 1.2.0 nên **cài đè lên được, không mất dữ liệu**.
 
 **Build lại APK** (cần JDK 21 và Android SDK; xem thêm `capacitor.config.json` và thư mục `android/`):
 
@@ -110,11 +129,11 @@ npm run android    # → android/app/build/outputs/apk/release/app-release.apk
 
 ## Bản cài máy tính Windows
 
-- **`PiCAD-Setup-1.2.0.exe`** (khoảng 4 MB): bộ cài cho Windows 10/11. Không cần quyền quản trị: app cài vào thư mục của người dùng, tạo biểu tượng trên Desktop và Start Menu. Gỡ trong *Cài đặt → Ứng dụng*.
+- **`PiCAD-Setup-2.0.0.exe`** (khoảng 4 MB): bộ cài cho Windows 10/11. Không cần quyền quản trị: app cài vào thư mục của người dùng, tạo biểu tượng trên Desktop và Start Menu. Gỡ trong *Cài đặt → Ứng dụng*.
   - PiCAD mở trong một cửa sổ riêng của **Microsoft Edge**, trình duyệt có sẵn trên Windows 10/11 (nếu không có Edge thì dùng Chrome). App chạy hoàn toàn trên máy, không cần mạng, không gửi bản vẽ đi đâu.
   - Nếu Windows SmartScreen báo *"Windows đã bảo vệ máy tính của bạn"*, bấm **Thông tin thêm → Vẫn chạy**. Cảnh báo này xuất hiện vì file cài chưa có chữ ký số mua từ hãng.
   - Sau khi cài, chuột phải vào file `.dwg`/`.dxf` → **Mở bằng → PiCAD**. App chỉ thêm vào danh sách *Mở bằng*, không giành quyền mở mặc định của AutoCAD.
-- **`PiCAD-1.2.0-Windows-khong-can-cai.zip`**: chỉ có một file `PiCAD.exe`. Giải nén rồi bấm đúp là chạy, dùng được cả trên máy không cho cài phần mềm.
+- **`PiCAD-2.0.0-Windows-khong-can-cai.zip`**: chỉ có một file `PiCAD.exe`. Giải nén rồi bấm đúp là chạy, dùng được cả trên máy không cho cài phần mềm.
 
 Build lại: `npm run desktop` (cần Go và NSIS) → thư mục `desktop-out/`. Mã nguồn của bản máy tính nằm trong `desktop/`:
 - `lite/main.go`: PiCAD.exe nhúng sẵn giao diện, chạy máy chủ nội bộ 127.0.0.1:51730 và mở cửa sổ Edge.
@@ -165,10 +184,12 @@ src/
   render/    gl.ts (WebGL), text.ts (vẽ chữ), viewer.ts (camera, cử chỉ, kính lúp, chụp ảnh)
   geometry/  math.ts (cung, bulge, giao điểm, diện tích), snap.ts (bắt điểm)
   tools/     measure.ts (các chế độ đo)
+  sketch/    PiCAD Pro: model.ts (đối tượng vẽ thêm, hình học, hoàn tác), tool.ts (lệnh vẽ/sửa, nhập toạ độ),
+             render.ts (vẽ lên canvas), dxf.ts (xuất/đọc DXF R12)
   text/      vn.ts (TCVN3/VNI → Unicode), mtext.ts (định dạng MText)
   model/     kiểu dữ liệu, bảng màu ACI, đơn vị
   storage/   db.ts (IndexedDB: file gần đây, vị trí xem, cài đặt)
-  ui/        App.tsx (giao diện Preact)
+  ui/        App.tsx (giao diện Preact), DrawBar.tsx (bảng lệnh vẽ)
   sw.ts      service worker (offline, nhận file chia sẻ)
 tests/       kiểm thử Vitest
 ```
@@ -190,7 +211,8 @@ Một số điểm kỹ thuật:
 - Chưa hiển thị XLINE, RAY, REGION, 3DSOLID, WIPEOUT, ảnh chèn (IMAGE), dung sai, MLINE. App sẽ báo số đối tượng bị bỏ qua.
 - Không đọc được DWG đời R12 trở về trước và DXF dạng nhị phân. Hãy lưu lại bằng phiên bản CAD mới hơn.
 - Chữ dùng font Roboto, nên không giống hệt font SHX trong CAD.
-- Chưa có đo trên file PDF và ghi chú (markup). Hai việc này dự kiến làm ở phiên bản sau.
+- Chưa có đo trên file PDF.
+- Phần vẽ (Pro): chưa sửa trực tiếp đối tượng của bản vẽ gốc; chưa có hatch, block, kiểu nét, fillet/chamfer, array, kéo grip; polyline chưa có đoạn cong; chưa ghi file DWG (xuất DXF).
 - File rất lớn (hơn 50 MB) có thể làm điện thoại cấu hình yếu bị chậm hoặc hết bộ nhớ.
 
 ---

@@ -2,7 +2,7 @@
 
 export const APP_NAME = 'PiCAD';
 export const AUTHOR = 'Nguyễn Văn Quang';
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '2.0.0';
 /** Địa chỉ bản web (GitHub Pages) để gửi cho bạn bè từ bản APK / bản cài máy tính. */
 export const WEB_URL = 'https://nvquang195-source.github.io/picad/';
 
@@ -73,6 +73,33 @@ export const SHORTCUTS: [string, string][] = [
   ['Ctrl+O', 'Mở file'],
   ['Lăn chuột', 'Phóng to / thu nhỏ tại con trỏ'],
   ['Kéo chuột trái/giữa', 'Di chuyển bản vẽ'],
+];
+
+/** Phím tắt và lệnh trong chế độ Vẽ (PiCAD Pro). */
+export const DRAW_SHORTCUTS: [string, string][] = [
+  ['L', 'LINE – đường thẳng'],
+  ['PL', 'PLINE – polyline'],
+  ['REC', 'RECTANG – hình chữ nhật'],
+  ['C', 'CIRCLE – đường tròn (gõ số = bán kính, D = đường kính)'],
+  ['A', 'ARC – cung tròn qua 3 điểm'],
+  ['T', 'TEXT – chữ'],
+  ['DLI / DAL', 'Kích thước ngang-đứng / theo phương xiên'],
+  ['M / CO', 'MOVE di chuyển / COPY sao chép'],
+  ['RO / MI / SC', 'ROTATE xoay / MIRROR đối xứng / SCALE tỉ lệ'],
+  ['O', 'OFFSET – tạo nét song song'],
+  ['TR / EX', 'TRIM cắt / EXTEND kéo dài'],
+  ['X', 'EXPLODE – phá polyline, kích thước'],
+  ['E / Delete', 'ERASE – xoá'],
+  ['Enter / Space / chuột phải', 'Kết thúc, hoặc lặp lại lệnh vừa dùng'],
+  ['Esc', 'Huỷ lệnh, bỏ chọn, thoát chế độ vẽ'],
+  ['Ctrl+Z / Ctrl+Y', 'Hoàn tác / làm lại'],
+  ['F8', 'Ortho – chỉ vẽ ngang / đứng'],
+  ['F3', 'Bật/tắt bắt điểm'],
+  ['5000', 'Độ dài theo hướng con trỏ'],
+  ['3000,2000', 'Toạ độ tương đối so với điểm trước (ΔX, ΔY)'],
+  ['#100,200', 'Toạ độ tuyệt đối'],
+  ['5000<45', 'Độ dài và góc (độ)'],
+  ['Ctrl+A', 'Chọn tất cả nét đã vẽ'],
 ];
 
 export const ERR_DWG_HELP =

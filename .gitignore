@@ -8,3 +8,4 @@ dist-android
 dist-desktop
 desktop-out
 desktop/lite/web
+tests/out

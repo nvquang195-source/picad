@@ -84,11 +84,26 @@ export interface SnapOptions {
 
 const PRIORITY: Record<SnapType, number> = { end: 0, int: 0, center: 1, mid: 1, quad: 1, node: 0, ins: 2, perp: 3, near: 5 };
 
-/** Tìm điểm bắt tốt nhất quanh (x,y). */
+/** Một nguồn hình học để bắt điểm (bản vẽ gốc, hoặc các đối tượng vẽ thêm). */
+export interface SnapSource {
+  prims: Prims;
+  index: SnapIndex;
+  /** Cộng vào số đối tượng trả về, để phân biệt nguồn. */
+  entBase: number;
+  visible: (ent: number) => boolean;
+}
+
+/** Số đối tượng của nét vẽ thêm (PiCAD Pro) bắt đầu từ đây. */
+export const SKETCH_ENT_BASE = 1 << 30;
+
+/** Tìm điểm bắt tốt nhất quanh (x,y) trong bản vẽ gốc. */
 export function findSnap(space: Space, index: SnapIndex, x: number, y: number, o: SnapOptions): SnapResult {
-  const p = space.prims;
+  return findSnapIn([{ prims: space.prims, index, entBase: 0, visible: o.visible }], x, y, o);
+}
+
+/** Tìm điểm bắt tốt nhất quanh (x,y) trên nhiều nguồn (kể cả giao điểm giữa các nguồn). */
+export function findSnapIn(sources: SnapSource[], x: number, y: number, o: Omit<SnapOptions, 'visible'>): SnapResult {
   const R = o.radius;
-  const items = index.search(x, y, R);
   let best: SnapResult = { x, y, type: null, ent: -1 };
   let bestScore = Infinity;
   const consider = (cx: number, cy: number, type: SnapType, ent: number) => {
@@ -103,97 +118,96 @@ export function findSnap(space: Space, index: SnapIndex, x: number, y: number, o
     }
   };
 
-  const segIdx: number[] = [];
-  const arcIdx: number[] = [];
-  for (const it of items) {
-    if (it.k === 0) {
-      const ent = p.segEnt[it.i];
-      if (ent >= 0 && !o.visible(ent)) continue;
-      segIdx.push(it.i);
-      const x1 = p.segs[4 * it.i], y1 = p.segs[4 * it.i + 1], x2 = p.segs[4 * it.i + 2], y2 = p.segs[4 * it.i + 3];
-      if (p.segKind[it.i] === 0) {
-        consider(x1, y1, 'end', ent);
-        consider(x2, y2, 'end', ent);
-        consider((x1 + x2) / 2, (y1 + y2) / 2, 'mid', ent);
-      }
-      const [nx, ny] = closestOnSeg(x, y, x1, y1, x2, y2);
-      consider(nx, ny, 'near', ent);
-      if (o.from) {
-        const f = perpFoot(o.from[0], o.from[1], x1, y1, x2, y2);
-        if (f) consider(f[0], f[1], 'perp', ent);
-      }
-    } else if (it.k === 1) {
-      const ent = p.arcEnt[it.i];
-      if (ent >= 0 && !o.visible(ent)) continue;
-      arcIdx.push(it.i);
-      const a = arcAt(p, it.i);
-      const full = sweepOf(a.a0, a.a1) >= Math.PI * 2 - 1e-9;
-      if (!full) {
-        consider(a.cx + a.r * Math.cos(a.a0), a.cy + a.r * Math.sin(a.a0), 'end', ent);
-        consider(a.cx + a.r * Math.cos(a.a1), a.cy + a.r * Math.sin(a.a1), 'end', ent);
-        const am = a.a0 + sweepOf(a.a0, a.a1) / 2;
-        consider(a.cx + a.r * Math.cos(am), a.cy + a.r * Math.sin(am), 'mid', ent);
-      }
-      // điểm góc phần tư
-      for (let q = 0; q < 4; q++) {
-        const ang = (q * Math.PI) / 2;
-        if (full || angleOnArc(ang, a.a0, a.a1)) consider(a.cx + a.r * Math.cos(ang), a.cy + a.r * Math.sin(ang), 'quad', ent);
-      }
-      // chạm vào đường tròn → bắt tâm
-      const [nx, ny] = closestOnArc(x, y, a);
-      if (Math.hypot(nx - x, ny - y) <= R && o.enabled.center) {
-        const d = Math.hypot(a.cx - x, a.cy - y);
-        const score = 0.2 + PRIORITY.center * 0.35 + Math.min(d / (a.r + R), 1) * 0.3;
-        if (score < bestScore) {
-          bestScore = score;
-          best = { x: a.cx, y: a.cy, type: 'center', ent };
+  /** Đoạn thẳng gần con trỏ: x1,y1,x2,y2, đối tượng, loại, khoảng cách. */
+  const segList: { x1: number; y1: number; x2: number; y2: number; ent: number; kind: number; d: number }[] = [];
+  const arcList: { a: Arc; ent: number; d: number }[] = [];
+  for (const src of sources) {
+    const p = src.prims;
+    for (const it of src.index.search(x, y, R)) {
+      if (it.k === 0) {
+        const e0 = p.segEnt[it.i];
+        if (e0 >= 0 && !src.visible(e0)) continue;
+        const ent = e0 >= 0 ? e0 + src.entBase : e0;
+        const x1 = p.segs[4 * it.i], y1 = p.segs[4 * it.i + 1], x2 = p.segs[4 * it.i + 2], y2 = p.segs[4 * it.i + 3];
+        if (p.segKind[it.i] === 0) {
+          consider(x1, y1, 'end', ent);
+          consider(x2, y2, 'end', ent);
+          consider((x1 + x2) / 2, (y1 + y2) / 2, 'mid', ent);
         }
-      }
-      consider(nx, ny, 'near', ent);
-      if (o.from) {
-        const ang = Math.atan2(o.from[1] - a.cy, o.from[0] - a.cx);
-        for (const t of [ang, ang + Math.PI]) {
-          if (angleOnArc(t, a.a0, a.a1)) consider(a.cx + a.r * Math.cos(t), a.cy + a.r * Math.sin(t), 'perp', ent);
+        const [nx, ny] = closestOnSeg(x, y, x1, y1, x2, y2);
+        consider(nx, ny, 'near', ent);
+        segList.push({ x1, y1, x2, y2, ent, kind: p.segKind[it.i], d: Math.hypot(nx - x, ny - y) });
+        if (o.from) {
+          const f = perpFoot(o.from[0], o.from[1], x1, y1, x2, y2);
+          if (f) consider(f[0], f[1], 'perp', ent);
         }
+      } else if (it.k === 1) {
+        const e0 = p.arcEnt[it.i];
+        if (e0 >= 0 && !src.visible(e0)) continue;
+        const ent = e0 >= 0 ? e0 + src.entBase : e0;
+        const a = arcAt(p, it.i);
+        const full = sweepOf(a.a0, a.a1) >= Math.PI * 2 - 1e-9;
+        if (!full) {
+          consider(a.cx + a.r * Math.cos(a.a0), a.cy + a.r * Math.sin(a.a0), 'end', ent);
+          consider(a.cx + a.r * Math.cos(a.a1), a.cy + a.r * Math.sin(a.a1), 'end', ent);
+          const am = a.a0 + sweepOf(a.a0, a.a1) / 2;
+          consider(a.cx + a.r * Math.cos(am), a.cy + a.r * Math.sin(am), 'mid', ent);
+        }
+        // điểm góc phần tư
+        for (let q = 0; q < 4; q++) {
+          const ang = (q * Math.PI) / 2;
+          if (full || angleOnArc(ang, a.a0, a.a1)) consider(a.cx + a.r * Math.cos(ang), a.cy + a.r * Math.sin(ang), 'quad', ent);
+        }
+        // chạm vào đường tròn → bắt tâm
+        const [nx, ny] = closestOnArc(x, y, a);
+        const dn = Math.hypot(nx - x, ny - y);
+        if (dn <= R && o.enabled.center) {
+          const d = Math.hypot(a.cx - x, a.cy - y);
+          const score = 0.2 + PRIORITY.center * 0.35 + Math.min(d / (a.r + R), 1) * 0.3;
+          if (score < bestScore) {
+            bestScore = score;
+            best = { x: a.cx, y: a.cy, type: 'center', ent };
+          }
+        }
+        consider(nx, ny, 'near', ent);
+        arcList.push({ a, ent, d: dn });
+        if (o.from) {
+          const ang = Math.atan2(o.from[1] - a.cy, o.from[0] - a.cx);
+          for (const t of [ang, ang + Math.PI]) {
+            if (angleOnArc(t, a.a0, a.a1)) consider(a.cx + a.r * Math.cos(t), a.cy + a.r * Math.sin(t), 'perp', ent);
+          }
+        }
+      } else {
+        const e0 = p.ptEnt[it.i];
+        if (e0 >= 0 && !src.visible(e0)) continue;
+        const ent = e0 >= 0 ? e0 + src.entBase : e0;
+        const k = p.ptKind[it.i];
+        const px = p.pts[2 * it.i], py = p.pts[2 * it.i + 1];
+        if (k === PtKind.End) consider(px, py, 'end', ent);
+        else if (k === PtKind.Center) consider(px, py, 'center', ent);
+        else if (k === PtKind.Node) consider(px, py, 'node', ent);
+        else consider(px, py, 'ins', ent);
       }
-    } else {
-      const ent = p.ptEnt[it.i];
-      if (ent >= 0 && !o.visible(ent)) continue;
-      const k = p.ptKind[it.i];
-      const px = p.pts[2 * it.i], py = p.pts[2 * it.i + 1];
-      if (k === PtKind.End) consider(px, py, 'end', ent);
-      else if (k === PtKind.Center) consider(px, py, 'center', ent);
-      else if (k === PtKind.Node) consider(px, py, 'node', ent);
-      else consider(px, py, 'ins', ent);
     }
   }
 
   if (o.enabled.int) {
     // giao điểm giữa các đối tượng gần nhất
-    const near = (arr: number[], dist: (i: number) => number) =>
-      arr.map((i) => [i, dist(i)] as const).sort((a, b) => a[1] - b[1]).slice(0, 40).map((v) => v[0]);
-    const S = near(segIdx, (i) => {
-      const c = closestOnSeg(x, y, p.segs[4 * i], p.segs[4 * i + 1], p.segs[4 * i + 2], p.segs[4 * i + 3]);
-      return Math.hypot(c[0] - x, c[1] - y);
-    });
-    const A = near(arcIdx, (i) => {
-      const c = closestOnArc(x, y, arcAt(p, i));
-      return Math.hypot(c[0] - x, c[1] - y);
-    });
-    const sg = (i: number) => [p.segs[4 * i], p.segs[4 * i + 1], p.segs[4 * i + 2], p.segs[4 * i + 3]] as const;
+    const S = segList.sort((a, b) => a.d - b.d).slice(0, 40);
+    const A = arcList.sort((a, b) => a.d - b.d).slice(0, 40);
     for (let i = 0; i < S.length; i++) {
-      const a = sg(S[i]);
+      const a = S[i];
       for (let j = i + 1; j < S.length; j++) {
-        if (p.segEnt[S[i]] === p.segEnt[S[j]] && p.segKind[S[i]] === 1) continue;
-        const b = sg(S[j]);
-        const q = segSeg(a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]);
-        if (q) consider(q[0], q[1], 'int', p.segEnt[S[i]]);
+        const b = S[j];
+        if (a.ent === b.ent && a.kind === 1) continue;
+        const q = segSeg(a.x1, a.y1, a.x2, a.y2, b.x1, b.y1, b.x2, b.y2);
+        if (q) consider(q[0], q[1], 'int', a.ent);
       }
-      for (const ai of A) for (const q of segArc(a[0], a[1], a[2], a[3], arcAt(p, ai))) consider(q[0], q[1], 'int', p.segEnt[S[i]]);
+      for (const c of A) for (const q of segArc(a.x1, a.y1, a.x2, a.y2, c.a)) consider(q[0], q[1], 'int', a.ent);
     }
     for (let i = 0; i < A.length; i++) {
       for (let j = i + 1; j < A.length; j++) {
-        for (const q of arcArc(arcAt(p, A[i]), arcAt(p, A[j]))) consider(q[0], q[1], 'int', p.arcEnt[A[i]]);
+        for (const q of arcArc(A[i].a, A[j].a)) consider(q[0], q[1], 'int', A[i].ent);
       }
     }
   }

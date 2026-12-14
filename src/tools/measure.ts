@@ -4,7 +4,7 @@
  * kéo tay cầm bên dưới con trỏ để chỉnh; bấm "Đặt điểm" để xác nhận.
  */
 import type { Tool, Viewer } from '../render/viewer';
-import { findSnap, pickEntity, type SnapResult, type SnapType } from '../geometry/snap';
+import { pickEntity, type SnapResult, type SnapType } from '../geometry/snap';
 import { pointInPolygon, polygonArea, polylineLength } from '../geometry/math';
 
 export type Mode = 'inspect' | 'dist' | 'path' | 'area' | 'angle' | 'radius';
@@ -37,8 +37,8 @@ export const SNAP_DEFAULT: Record<SnapType, boolean> = {
   end: true, mid: true, center: true, quad: true, int: true, perp: true, near: true, node: true, ins: false,
 };
 
-const HANDLE_OFFSET = 70; // px: tay cầm nằm dưới điểm để ngón tay không che
-const HANDLE_R = 22;
+export const HANDLE_OFFSET = 70; // px: tay cầm nằm dưới điểm để ngón tay không che
+export const HANDLE_R = 22;
 
 export class MeasureTool implements Tool {
   mode: Mode = 'inspect';
@@ -83,15 +83,12 @@ export class MeasureTool implements Tool {
 
   snapAt(sx: number, sy: number): Cursor {
     const [x, y] = this.v.toWorld(sx, sy);
-    const sp = this.v.space;
-    const idx = this.v.snapIndex();
-    if (!this.snapOn || !sp || !idx) return { x, y, type: null, ent: -1 };
+    if (!this.snapOn || !this.v.space) return { x, y, type: null, ent: -1 };
     const n = this.points.length;
-    return findSnap(sp, idx, x, y, {
+    return this.v.snap(x, y, {
       enabled: this.snaps,
       radius: this.snapRadiusWorld(),
       from: n >= 2 ? [this.points[n - 2], this.points[n - 1]] : null,
-      visible: this.v.entVisible,
     });
   }
 
@@ -525,7 +522,7 @@ export function drawLabel(ctx: CanvasRenderingContext2D, x: number, y: number, s
   ctx.restore();
 }
 
-function drawTip(ctx: CanvasRenderingContext2D, x: number, y: number, s: string, dark: boolean) {
+export function drawTip(ctx: CanvasRenderingContext2D, x: number, y: number, s: string, dark: boolean) {
   ctx.save();
   ctx.font = "600 12px 'Be Vietnam Pro', system-ui, -apple-system, sans-serif";
   const w = ctx.measureText(s).width + 12;
@@ -539,7 +536,7 @@ function drawTip(ctx: CanvasRenderingContext2D, x: number, y: number, s: string,
   ctx.restore();
 }
 
-function drawCrosshair(ctx: CanvasRenderingContext2D, x: number, y: number, dark: boolean) {
+export function drawCrosshair(ctx: CanvasRenderingContext2D, x: number, y: number, dark: boolean) {
   ctx.save();
   ctx.strokeStyle = dark ? 'rgba(255,255,255,0.9)' : 'rgba(0,0,0,0.85)';
   ctx.lineWidth = 1;

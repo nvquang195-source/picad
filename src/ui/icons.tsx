@@ -97,3 +97,71 @@ export const IconSpark = () => (<S><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2
 export const IconMagnet = () => (<S><path d="M6 3v8a6 6 0 0 0 12 0V3" /><path d="M6 7h4M14 7h4" /></S>);
 export const IconCopy = () => (<S><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></S>);
 export const IconCamera = () => (<S><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></S>);
+
+/* ------------------------------ PiCAD Pro: lệnh vẽ / sửa ------------------------------ */
+export const IconPen = () => (
+  <S><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z" /><path d="m14.5 6.5 3 3" /></S>
+);
+export const IconLine = () => (
+  <S><path d="M5 19 19 5" /><circle cx="5" cy="19" r="1.6" /><circle cx="19" cy="5" r="1.6" /></S>
+);
+export const IconPline = () => (
+  <S><path d="M3 18 8 8l6 8 6-10" /><circle cx="3" cy="18" r="1.4" /><circle cx="20" cy="6" r="1.4" /></S>
+);
+export const IconRect = () => (
+  <S><rect x="4" y="6" width="16" height="12" rx="0.5" /></S>
+);
+export const IconCircle = () => (
+  <S><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="0.8" /></S>
+);
+export const IconArc = () => (
+  <S><path d="M4 18A14 14 0 0 1 20 8" /><circle cx="4" cy="18" r="1.4" /><circle cx="20" cy="8" r="1.4" /></S>
+);
+export const IconText = () => (
+  <S><path d="M5 7V5h14v2M12 5v14M9 19h6" /></S>
+);
+export const IconDim = () => (
+  <S><path d="M4 5v10M20 5v10M4 9h16" /><path d="m7 7-3 2 3 2M17 7l3 2-3 2" /><path d="M9 19h6" /></S>
+);
+export const IconDimAli = () => (
+  <S><path d="M4 20 18 6" /><path d="m3 13 3 3M14 3l3 3" /><path d="M5 14 15 4" /></S>
+);
+export const IconMove = () => (
+  <S><path d="M12 3v18M3 12h18" /><path d="m9 6 3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" /></S>
+);
+export const IconDup = () => (
+  <S><rect x="9" y="9" width="11" height="11" rx="1.5" /><path d="M6 15H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1" /></S>
+);
+export const IconRotate = () => (
+  <S><path d="M20 12a8 8 0 1 1-2.6-5.9" /><path d="M20 4v5h-5" /></S>
+);
+export const IconMirror = () => (
+  <S><path d="M12 3v18" stroke-dasharray="2 2.5" /><path d="M9 7 3 17h6zM15 7l6 10h-6z" /></S>
+);
+export const IconScale = () => (
+  <S><rect x="3" y="13" width="8" height="8" rx="1" /><path d="M8 4h12v12" stroke-dasharray="2 2.5" /><path d="m12 12 7-7M14 5h5v5" /></S>
+);
+export const IconOffset = () => (
+  <S><path d="M4 16c4-9 12-9 16 0" /><path d="M7 20c3-6 7-6 10 0" /></S>
+);
+export const IconTrim = () => (
+  <S><path d="M4 12h5M15 12h5" /><path d="M9 12h6" stroke-dasharray="1.5 2.5" /><path d="M9 4v16M15 4v16" /></S>
+);
+export const IconExtend = () => (
+  <S><path d="M19 4v16" /><path d="M4 12h8" /><path d="M12 12h7" stroke-dasharray="1.5 2.5" /><path d="m15 9 3 3-3 3" /></S>
+);
+export const IconExplode = () => (
+  <S><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8" /></S>
+);
+export const IconRedo = () => (
+  <S><path d="m15 14 5-5-5-5" /><path d="M20 9H10a6 6 0 0 0 0 12h3" /></S>
+);
+export const IconOrtho = () => (
+  <S><path d="M5 4v15h15" /><path d="M5 13h6v6" /></S>
+);
+export const IconBox = () => (
+  <S><rect x="4" y="5" width="16" height="14" rx="1" stroke-dasharray="3 2.5" /><path d="m10 10 5 2-2 1 2 3" /></S>
+);
+export const IconNew = () => (
+  <S><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M12 11v6M9 14h6" /></S>
+);

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
 import type { JSX } from 'preact';
-import type { Drawing, EntInfo } from '../model/types';
+import { FG_COLOR, type Drawing, type EntInfo } from '../model/types';
 import { Viewer } from '../render/viewer';
 import { MeasureTool, SNAP_DEFAULT, SNAP_LABEL, type Measurement, type Mode } from '../tools/measure';
 import type { SnapType } from '../geometry/snap';
@@ -15,13 +15,17 @@ import {
   deleteFile, fileId, getKV, getState, listRecent, loadFile, putKV, putState, saveFile, touchFile, type RecentFile,
 } from '../storage/db';
 import {
-  APP_NAME, APP_VERSION, AUTHOR, ENT_NAME, ERR_DWG_HELP, MODE_HINT, MODE_HINT_MOUSE, MODE_NAME, SHORTCUTS, WEB_URL,
+  APP_NAME, APP_VERSION, AUTHOR, DRAW_SHORTCUTS, ENT_NAME, ERR_DWG_HELP, MODE_HINT, MODE_HINT_MOUSE, MODE_NAME, SHORTCUTS, WEB_URL,
 } from '../i18n/vi';
+import { Sketch, type SketchData } from '../sketch/model';
+import { DrawTool, SketchView, niceNum } from '../sketch/tool';
+import { blankDxf, extractSketch, writeDxf } from '../sketch/dxf';
+import { DrawBar, NewLayerForm } from './DrawBar';
 import {
   IconAngle, IconArea, IconCamera, IconCheck, IconClose, IconCopy, IconCursor, IconDist, IconDownload, IconFile, IconFit,
   IconHelp, IconHome, IconInfo, IconKeyboard, IconLayers, IconList, IconMagnet, IconMinus, IconMonitor, IconMore,
   IconOpen, IconPath, IconPhone, IconPin, IconPlus, IconRadius, IconRuler, IconSearch, IconSend, IconSettings,
-  IconSpark, IconTrash, IconUndo,
+  IconSpark, IconTrash, IconUndo, IconNew, IconPen,
 } from './icons';
 
 export interface Settings {
@@ -52,7 +56,7 @@ const DEFAULT_SETTINGS: Settings = {
   showText: true,
 };
 
-type Panel = 'layers' | 'search' | 'settings' | 'about' | 'results' | 'more' | 'install' | 'shortcuts' | null;
+type Panel = 'layers' | 'search' | 'settings' | 'about' | 'results' | 'more' | 'install' | 'shortcuts' | 'export' | 'newlayer' | null;
 
 interface CurrentFile { id: string; name: string; data: ArrayBuffer }
 
@@ -82,6 +86,13 @@ export function App() {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Viewer | null>(null);
   const toolRef = useRef<MeasureTool | null>(null);
+  const sketchRef = useRef<Sketch | null>(null);
+  const drawRef = useRef<DrawTool | null>(null);
+  /** Đang nạp nét vẽ từ bộ nhớ (không lưu lại). */
+  const sketchLoading = useRef(false);
+  const sketchTimer = useRef(0);
+  const [drawMode, setDrawMode] = useState(false);
+  const [cmdText, setCmdText] = useState('');
   const fileRef = useRef<CurrentFile | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [, bump] = useReducer((x: number) => x + 1, 0);
@@ -94,7 +105,7 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [recent, setRecent] = useState<RecentFile[]>([]);
   const [installEvt, setInstallEvt] = useState<{ prompt: () => void } | null>(null);
-  const [guide, setGuide] = useState(false);
+  const [guide, setGuide] = useState<boolean | 'draw'>(false);
   const [dragOver, setDragOver] = useState(false);
   const [fine, setFine] = useState(FINE_POINTER);
   const toastTimer = useRef(0);
@@ -113,12 +124,18 @@ export function App() {
     if (guide) { finishGuide(); return true; }
     if (panel) { setPanel(null); return true; }
     if (pick >= 0) { setPick(-1); viewerRef.current?.setHighlight(-1); return true; }
+    if (drawMode) {
+      if (cmdText) setCmdText('');
+      else if (!drawRef.current?.cancel()) exitDraw();
+      return true;
+    }
     const t = toolRef.current;
     if (t && t.mode !== 'inspect') { if (!t.cancel()) setMode('inspect'); return true; }
     if (drawing) { closeDrawing(); return true; }
     return false;
   };
 
+  const panelShift = useRef<{ dx: number; dy: number } | null>(null);
   // vùng bản vẽ không bị thanh trên / thanh đo / thanh công cụ che → "Toàn bộ" căn giữa vùng này
   useLayoutEffect(() => {
     const upd = () => {
@@ -135,12 +152,45 @@ export function App() {
         // chỉ tính phần tử nằm ở nửa dưới màn hình (trên máy tính thanh đo nằm góc trên trái)
         if (r && r.height && r.top > H * 0.45) bottom = Math.min(bottom, r.top);
       }
-      v.insets = { top: Math.round(top + 8), bottom: Math.round(H - bottom + 8) };
+      // máy tính: bảng đo / bảng vẽ nổi ở góc trên trái
+      let left = 0;
+      const pr = document.querySelector('.measure')?.getBoundingClientRect();
+      if (pr && pr.height && pr.top < H * 0.45 && pr.width < window.innerWidth * 0.5) left = pr.right + 8;
+      const next = { top: Math.round(top + 8), bottom: Math.round(H - bottom + 8), left: Math.round(left) };
+      // bảng đo / bảng vẽ vừa hiện ra hoặc vừa đóng: dời bản vẽ để phần đang xem không bị che
+      const has = !!pr && pr.height > 0;
+      const sh = panelShift.current;
+      if (has && !sh) {
+        const tr = document.querySelector('.toolbar')?.getBoundingClientRect();
+        const base = tr && tr.top > H * 0.45 ? H - tr.top + 8 : 8;
+        const dx = left / 2, dy = Math.max(0, next.bottom - base) / 2;
+        panelShift.current = { dx, dy };
+        if (dx || dy) v.panBy(dx, -dy);
+      } else if (!has && sh) {
+        panelShift.current = null;
+        if (sh.dx || sh.dy) v.panBy(-sh.dx, sh.dy);
+      }
+      v.insets = next;
     };
     upd();
     window.addEventListener('resize', upd);
     return () => window.removeEventListener('resize', upd);
   });
+
+  // bàn phím ảo (điện thoại): báo cho CSS biết chiều cao để đưa ô nhập lệnh lên trên bàn phím
+  useEffect(() => {
+    const vp = window.visualViewport;
+    if (!vp) return;
+    const upd = () => {
+      const kb = Math.max(0, window.innerHeight - vp.height - vp.offsetTop);
+      const open = kb > 120;
+      document.documentElement.style.setProperty('--kb', open ? `${Math.round(kb)}px` : '0px');
+      document.documentElement.classList.toggle('kb-open', open);
+    };
+    vp.addEventListener('resize', upd);
+    vp.addEventListener('scroll', upd);
+    return () => { vp.removeEventListener('resize', upd); vp.removeEventListener('scroll', upd); };
+  }, []);
 
   /* ----------------------------- khởi tạo ----------------------------- */
 
@@ -153,6 +203,7 @@ export function App() {
       return;
     }
     viewerRef.current = v;
+    v.fine = FINE_POINTER;
     v.insets = { top: 64, bottom: 90 };
     const t = new MeasureTool(v, {
       onChange: () => bump(0),
@@ -162,8 +213,23 @@ export function App() {
     t.fine = FINE_POINTER;
     toolRef.current = t;
     v.tool = t;
+    // PiCAD Pro: lớp nét vẽ thêm + công cụ lệnh
+    const sk = new Sketch();
+    const view = new SketchView(sk, v);
+    const dt = new DrawTool(v, sk, view, { onChange: () => bump(0), onMessage: (m) => showToast(m) });
+    dt.fine = FINE_POINTER;
+    sketchRef.current = sk;
+    drawRef.current = dt;
+    v.layer = view;
+    sk.onChange = () => {
+      v.requestRender();
+      bump(0);
+      if (sketchLoading.current) return;
+      clearTimeout(sketchTimer.current);
+      sketchTimer.current = window.setTimeout(saveSketch, 500);
+    };
     // để kiểm thử tự động
-    (window as unknown as { __picad: unknown }).__picad = { viewer: v, tool: t };
+    (window as unknown as { __picad: unknown }).__picad = { viewer: v, tool: t, draw: dt, sketch: sk };
     let saveTimer = 0;
     v.onViewChange = () => {
       bus.dispatchEvent(new Event('view'));
@@ -231,6 +297,14 @@ export function App() {
     t.snapOn = settings.snapOn;
     t.quickPlace = settings.quickPlace;
     t.fmt = (m) => labelOf(m, units);
+    const dt = drawRef.current;
+    if (dt) {
+      dt.dark = settings.dark;
+      dt.view.dark = settings.dark;
+      dt.snaps = settings.snaps;
+      dt.snapOn = settings.snapOn;
+      dt.quickPlace = settings.quickPlace;
+    }
     document.documentElement.dataset.theme = settings.dark ? 'dark' : 'light';
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', settings.dark ? '#0f1217' : '#ffffff');
     v.requestRender();
@@ -306,12 +380,35 @@ export function App() {
     setPick(-1);
     setLoading({ name, stage: 'Đang đọc file…' });
     try {
+      // file DXF do PiCAD Pro xuất: tách phần nét vẽ thêm ra để sửa tiếp
+      let embedded: SketchData | null = null;
+      if (/\.dxf$/i.test(name)) {
+        const ex = extractSketch(data);
+        if (ex) { data = ex.data; embedded = ex.sketch; }
+      }
       const d = await loadDrawing(name, data, { vnEnc: s.vnEnc }, (st) => setLoading({ name, stage: st }));
+      flushSketch();
       fileRef.current = { id, name, data };
       const v = viewerRef.current!;
       toolRef.current!.clear();
       toolRef.current!.setMode('inspect');
+      leaveDraw();
+      const sk = sketchRef.current!;
+      const saved = (save ? embedded : null) ?? (await getKV<SketchData | null>('sketch:' + id, null)) ?? embedded;
+      // layer do người dùng tạo phải có trong bản vẽ trước khi dựng khung nhìn
+      for (const l of saved?.layers ?? []) {
+        if (!d.layers.some((x) => x.name === l.name)) d.layers.push({ name: l.name, color: l.color, off: false, frozen: false });
+      }
+      for (const e of saved?.ents ?? []) {
+        if (!d.layers.some((x) => x.name === e.layer)) d.layers.push({ name: e.layer, color: FG_COLOR, off: false, frozen: false });
+      }
+      if (!d.layers.length) d.layers.push({ name: '0', color: FG_COLOR, off: false, frozen: false });
+      sketchLoading.current = true;
+      sk.load(saved);
+      sketchLoading.current = false;
+      if (!d.layers.some((x) => x.name === sk.curLayer)) sk.curLayer = d.layers.some((x) => x.name === '0') ? '0' : d.layers[0].name;
       v.setDrawing(d);
+      if (embedded && save) putKV('sketch:' + id, sk.toJSON());
       const st = await getState(id);
       if (st) {
         const hidden = new Set(st.hidden);
@@ -325,7 +422,7 @@ export function App() {
       else await touchFile(id);
       setRecent(await listRecent());
       const total = d.spaces.reduce((n, sp) => n + sp.batches.length + sp.texts.length, 0);
-      if (!total) showToast('Bản vẽ không có đối tượng nào hiển thị được.');
+      if (!total && !sk.ents.length) { if (!embedded) showToast('Bản vẽ không có đối tượng nào hiển thị được.'); }
       else if (d.warnings.length) showToast(d.warnings[0], 6000);
       if (!(await getKV<boolean>('guide-1.2', false))) setGuide(true);
     } catch (e) {
@@ -363,8 +460,86 @@ export function App() {
     });
   }
 
+  /** Lưu nét vẽ thêm của bản vẽ đang mở (tự động, ngay trên máy). */
+  function saveSketch() {
+    const f = fileRef.current, sk = sketchRef.current;
+    if (f && sk) putKV('sketch:' + f.id, sk.toJSON());
+  }
+
+  /** Lưu ngay nếu còn thay đổi đang chờ. */
+  function flushSketch() {
+    if (!sketchTimer.current) return;
+    clearTimeout(sketchTimer.current);
+    sketchTimer.current = 0;
+    saveSketch();
+  }
+
+  /** Bản vẽ trống để vẽ từ đầu. */
+  async function newDrawing() {
+    const n = (await getKV<number>('new-count', 0)) + 1;
+    putKV('new-count', n);
+    const name = `Ban ve moi ${n}.dxf`;
+    const data = new TextEncoder().encode(blankDxf(4)).buffer as ArrayBuffer;
+    await openBytes(name, data, fileId(name, data.byteLength, Date.now()), true);
+    if (fileRef.current?.name === name) enterDraw();
+  }
+
+  function enterDraw() {
+    const vv = viewerRef.current, dt = drawRef.current, sk = sketchRef.current;
+    if (!vv || !dt || !sk || !vv.drawing) return;
+    if (vv.spaceIdx !== 0) { showToast('Chỉ vẽ được trong Model. Hãy chọn “Model” ở góc trên rồi bấm Vẽ.', 5000); return; }
+    toolRef.current?.setMode('inspect');
+    setPick(-1);
+    vv.setHighlight(-1);
+    if (!(sk.textH > 0)) {
+      // cao chữ mặc định: theo chữ của bản vẽ gốc (trung vị), không có thì theo khung nhìn
+      const hs = vv.drawing.spaces[0].texts.map((t) => t.h).filter((h) => h > 0).sort((a, b) => a - b);
+      sk.textH = hs.length >= 3 ? +hs[hs.length >> 1].toPrecision(3) : niceNum(Math.min(vv.W, vv.H) / vv.s / 40);
+    }
+    dt.fine = fineRef.current;
+    vv.tool = dt;
+    setCmdText('');
+    setPanel(null);
+    setDrawMode(true);
+    getKV<boolean>('guide-draw', false).then((seen) => {
+      if (!seen) { putKV('guide-draw', true); setGuide('draw'); }
+    });
+  }
+
+  /** Thoát chế độ vẽ (giữ nguyên các nét đã vẽ). */
+  function leaveDraw() {
+    const vv = viewerRef.current, dt = drawRef.current;
+    if (dt) { dt.exit(true); dt.boxMode = false; dt.view.hot = -1; }
+    if (vv && toolRef.current) vv.tool = toolRef.current;
+    setCmdText('');
+    setDrawMode(false);
+  }
+  const exitDraw = leaveDraw;
+
+  function submitCmd() {
+    const dt = drawRef.current;
+    if (!dt) return;
+    const ok = dt.submit(cmdText);
+    if (ok || !cmdText.trim()) setCmdText('');
+  }
+
+  function exportDxf(withBase: boolean) {
+    const sk = sketchRef.current, d = viewerRef.current?.drawing;
+    if (!sk || !d) return;
+    setPanel(null);
+    const dxf = writeDxf({ data: sk.toJSON(), layers: d.layers, insunits: d.insunits, base: withBase ? d.spaces[0] : null });
+    const hasBase = d.spaces[0].batches.length > 0 || d.spaces[0].texts.length > 0;
+    const name = baseName() + (!hasBase ? '' : withBase ? '-picad' : '-net-ve-them') + '.dxf';
+    shareFile(new Blob([dxf], { type: 'application/dxf' }), name, 'Đã lưu file DXF vào thư mục Tải về. Mở được bằng AutoCAD và PiCAD.');
+  }
+
   function closeDrawing() {
     saveViewState();
+    flushSketch();
+    leaveDraw();
+    sketchLoading.current = true;
+    sketchRef.current?.load(null);
+    sketchLoading.current = false;
     viewerRef.current?.setDrawing(null);
     toolRef.current?.clear();
     fileRef.current = null;
@@ -375,8 +550,8 @@ export function App() {
   }
 
   function finishGuide() {
+    if (guide !== 'draw') putKV('guide-1.2', true);
     setGuide(false);
-    putKV('guide-1.2', true);
   }
 
   /* ----------------------------- thao tác ----------------------------- */
@@ -386,6 +561,7 @@ export function App() {
   const mode: Mode = tool?.mode ?? 'inspect';
 
   function setMode(m: Mode) {
+    if (drawMode) leaveDraw();
     toolRef.current?.setMode(m);
     setPick(-1);
     setPanel(null);
@@ -460,13 +636,38 @@ export function App() {
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyRef.current = (e: KeyboardEvent) => {
     const tgt = e.target as HTMLElement | null;
-    if (tgt && /^(INPUT|SELECT|TEXTAREA)$/.test(tgt.tagName)) {
+    const inCmd = !!tgt?.classList?.contains('cmd-input');
+    if (tgt && /^(INPUT|SELECT|TEXTAREA)$/.test(tgt.tagName) && !inCmd) {
       if (e.key === 'Escape') tgt.blur();
       return;
     }
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
     if (ctrl && k === 'o') { e.preventDefault(); pickFile(); return; }
+    const dt = drawRef.current;
+    if (drawMode && dt && drawing && !guide && (!panel || inCmd)) {
+      // chế độ vẽ: phím chữ/số đi vào dòng lệnh như AutoCAD
+      if (e.key === 'Escape') { e.preventDefault(); backRef.current(); return; }
+      if (e.key === 'F8') { e.preventDefault(); dt.ortho = !dt.ortho; showToast(dt.ortho ? 'Ortho: bật' : 'Ortho: tắt', 1200); bump(0); return; }
+      if (e.key === 'F3') {
+        e.preventDefault();
+        updateSettings({ snapOn: !settings.snapOn });
+        showToast(settings.snapOn ? 'Đã tắt bắt điểm' : 'Đã bật bắt điểm', 1200);
+        return;
+      }
+      if (ctrl && k === 'z' && !cmdText) { e.preventDefault(); if (e.shiftKey) dt.redo(); else dt.undo(); return; }
+      if (ctrl && k === 'y') { e.preventDefault(); dt.redo(); return; }
+      if (ctrl && k === 'a' && !cmdText) { e.preventDefault(); dt.option('ALL'); return; }
+      if (ctrl || e.altKey) return;
+      if (e.key === 'Enter' || (e.key === ' ' && !dt.freeText && !dt.ask)) { e.preventDefault(); submitCmd(); return; }
+      if (e.key === 'Delete' && !cmdText) { e.preventDefault(); dt.eraseSelected(); return; }
+      if (!inCmd && e.key.length === 1) {
+        // đưa con trỏ vào dòng lệnh, ký tự vừa gõ sẽ vào đó
+        (document.querySelector('.cmd-input') as HTMLInputElement | null)?.focus();
+      }
+      return;
+    }
+    if (inCmd) return;
     if (e.key === 'Escape') { backRef.current(); return; }
     const vv = viewerRef.current, t = toolRef.current;
     if (!drawing || !vv || !t || guide) return;
@@ -492,18 +693,21 @@ export function App() {
 
   const live = tool?.live() ?? null;
   const sp = v?.space;
+  const draw = drawRef.current;
+  const sketch = sketchRef.current;
 
   return (
     <div class={'app' + (fine ? ' fine' : ' touch') + (drawing ? ' has-drawing' : '')}>
-      <div class={'viewer' + (mode !== 'inspect' ? ' measuring' : '')} ref={hostRef} />
+      <div class={'viewer' + (mode !== 'inspect' || (drawMode && draw?.stage === 'pt') ? ' measuring' : '')} ref={hostRef} />
 
       {!drawing && (
         <Home
           recent={recent} fine={fine}
           onOpen={pickFile}
           onSample={openSample}
+          onNew={newDrawing}
           onRecent={openRecent}
-          onDelete={async (r) => { await deleteFile(r.id); setRecent(await listRecent()); }}
+          onDelete={async (r) => { await deleteFile(r.id); putKV('sketch:' + r.id, null); setRecent(await listRecent()); }}
           onAbout={() => setPanel('about')}
           onInstall={() => setPanel('install')}
           onShareApp={shareApp}
@@ -523,7 +727,7 @@ export function App() {
             </div>
             {drawing.spaces.length > 1 && (
               <select class="space-sel" value={v.spaceIdx} title="Model / Layout"
-                onChange={(e) => { v.setSpace(+(e.target as HTMLSelectElement).value); tool?.clear(); bump(0); saveViewState(); }}>
+                onChange={(e) => { if (drawMode) leaveDraw(); v.setSpace(+(e.target as HTMLSelectElement).value); tool?.clear(); bump(0); saveViewState(); }}>
                 {drawing.spaces.map((s, i) => <option value={i}>{s.paper ? s.name : 'Model'}</option>)}
               </select>
             )}
@@ -531,7 +735,17 @@ export function App() {
             <button class="icon-btn" onClick={shareImage} aria-label="Chụp ảnh" title="Chụp ảnh màn hình"><IconCamera /></button>
           </header>
 
-          {mode !== 'inspect' && tool && (
+          {drawMode && draw && (
+            <DrawBar
+              tool={draw} drawing={drawing} fine={fine} snapOn={settings.snapOn}
+              text={cmdText} setText={setCmdText} onSubmit={submitCmd}
+              onSnap={() => updateSettings({ snapOn: !settings.snapOn })}
+              onExit={exitDraw} onExport={() => setPanel('export')} onNewLayer={() => setPanel('newlayer')}
+              onChange={() => { v.requestRender(); bump(0); }}
+            />
+          )}
+
+          {!drawMode && mode !== 'inspect' && tool && (
             <MeasureBar
               tool={tool} live={live} units={units} fine={fine} settings={settings}
               onMode={setMode} onSettings={updateSettings}
@@ -539,7 +753,7 @@ export function App() {
             />
           )}
 
-          {mode === 'inspect' && pick >= 0 && sp?.ents[pick] && (
+          {!drawMode && mode === 'inspect' && pick >= 0 && sp?.ents[pick] && (
             <InfoCard ent={sp.ents[pick]} layerName={drawing.layers[sp.ents[pick].layer]?.name ?? ''}
               units={units} onClose={() => { setPick(-1); v.setHighlight(-1); }} />
           )}
@@ -554,11 +768,12 @@ export function App() {
 
           <nav class="toolbar">
             <ToolBtn icon={<IconOpen />} label="Mở file" title="Mở file (Ctrl+O)" onClick={pickFile} />
-            <ToolBtn icon={<IconRuler />} label="Đo" title="Đo (D)" active={mode !== 'inspect'}
-              onClick={() => setMode(mode === 'inspect' ? 'dist' : 'inspect')} />
+            <ToolBtn icon={<IconRuler />} label="Đo" title="Đo (D)" active={!drawMode && mode !== 'inspect'}
+              onClick={() => setMode(mode === 'inspect' || drawMode ? 'dist' : 'inspect')} />
+            <ToolBtn icon={<IconPen />} label="Vẽ" title="Vẽ và sửa bằng lệnh như AutoCAD" active={drawMode}
+              onClick={() => (drawMode ? exitDraw() : enterDraw())} />
             <ToolBtn icon={<IconLayers />} label="Layer" title="Layer (L)" active={panel === 'layers'}
               onClick={() => togglePanel('layers')} />
-            <ToolBtn icon={<IconFit />} label="Toàn bộ" title="Xem toàn bộ (F)" cls="touch-only" onClick={() => v.zoomExtents()} />
             <ToolBtn icon={<IconList />} label={`Kết quả${tool?.results.length ? ` (${tool.results.length})` : ''}`}
               cls="desk-only" active={panel === 'results'} onClick={() => togglePanel('results')} />
             <ToolBtn icon={<IconSettings />} label="Cài đặt" cls="desk-only" active={panel === 'settings'}
@@ -571,7 +786,9 @@ export function App() {
       {panel === 'more' && (
         <Sheet title="Chức năng" onClose={() => setPanel(null)}>
           <div class="menu">
+            {drawing && !fine && <MenuItem icon={<IconFit />} label="Xem toàn bộ bản vẽ" onClick={() => { setPanel(null); viewerRef.current?.zoomExtents(); }} />}
             {drawing && <MenuItem icon={<IconSearch />} label="Tìm chữ trong bản vẽ" onClick={() => setPanel('search')} />}
+            {drawing && <MenuItem icon={<IconDownload />} label={`Xuất file DXF${sketch?.ents.length ? ` (${sketch.ents.length} nét vẽ thêm)` : ''}`} onClick={() => setPanel('export')} />}
             {drawing && <MenuItem icon={<IconList />} label={`Kết quả đo (${tool?.results.length ?? 0})`} onClick={() => setPanel('results')} />}
             {drawing && <MenuItem icon={<IconCamera />} label="Chụp ảnh bản vẽ & chia sẻ" onClick={shareImage} />}
             <MenuItem icon={<IconSettings />} label="Cài đặt" onClick={() => setPanel('settings')} />
@@ -587,6 +804,7 @@ export function App() {
 
       {panel === 'layers' && drawing && v && (
         <LayersPanel drawing={drawing} viewer={v} dark={settings.dark}
+          extra={new Set([...(sketch?.ents.map((e) => e.layer) ?? []), ...(sketch?.layers.map((l) => l.name) ?? [])])}
           onChange={() => { v.requestRender(); bump(0); saveViewState(); }}
           onClose={() => setPanel(null)} />
       )}
@@ -610,7 +828,53 @@ export function App() {
       {panel === 'install' && <InstallGuide onClose={() => setPanel(null)} install={installEvt} onShareApp={shareApp} />}
       {panel === 'shortcuts' && <Shortcuts onClose={() => setPanel(null)} />}
 
-      {guide && <Guide fine={fine} onDone={finishGuide} />}
+      {panel === 'export' && drawing && sketch && (
+        <Sheet title="Xuất bản vẽ" onClose={() => setPanel(null)}>
+          <div class="menu">
+            {(drawing.spaces[0].batches.length > 0 || drawing.spaces[0].texts.length > 0) ? (
+              <>
+                <button class="row-btn" onClick={() => exportDxf(false)}>
+                  <span class="rb-icon"><IconPen /></span>
+                  <span><b>DXF – chỉ nét vẽ thêm</b><small>{sketch.ents.length} đối tượng bạn đã vẽ. File nhẹ, đúng toạ độ bản vẽ gốc.</small></span>
+                </button>
+                <button class="row-btn" onClick={() => exportDxf(true)}>
+                  <span class="rb-icon"><IconFile /></span>
+                  <span><b>DXF – cả bản vẽ</b><small>Bản vẽ gốc (dạng nét rời, không còn block và vùng tô đặc) kèm nét vẽ thêm.</small></span>
+                </button>
+              </>
+            ) : (
+              <button class="row-btn" onClick={() => exportDxf(false)}>
+                <span class="rb-icon"><IconFile /></span>
+                <span><b>File DXF</b><small>{sketch.ents.length} đối tượng. Mở được bằng AutoCAD và mọi phần mềm CAD.</small></span>
+              </button>
+            )}
+            <button class="row-btn" onClick={shareImage}>
+              <span class="rb-icon"><IconCamera /></span>
+              <span><b>Ảnh PNG</b><small>Chụp khung nhìn hiện tại để gửi qua Zalo.</small></span>
+            </button>
+          </div>
+          <p class="muted small">
+            Nét vẽ thêm được lưu tự động trên máy này. Mở lại file DXF đã xuất bằng PiCAD vẫn sửa tiếp được các nét đã vẽ.
+            Kích thước được xuất thành nét và chữ.
+          </p>
+        </Sheet>
+      )}
+
+      {panel === 'newlayer' && drawing && sketch && draw && (
+        <Sheet title="Layer mới" onClose={() => setPanel(null)}>
+          <NewLayerForm existing={drawing.layers.map((l) => l.name)} onCreate={(name, color) => {
+            const c = color === 0xffffff ? FG_COLOR : color;
+            draw.view.ensureLayer(name, c);
+            sketch.layers.push({ name, color: c });
+            sketch.curLayer = name;
+            if (draw.sel.size) sketch.setLayer([...draw.sel], name);
+            else sketch.touch();
+            setPanel(null);
+          }} />
+        </Sheet>
+      )}
+
+      {guide && <Guide fine={fine} draw={guide === 'draw'} onDone={finishGuide} />}
 
       {loading && (
         <div class="overlay">
@@ -696,7 +960,7 @@ function Logo(p: { size?: number }) {
 /* --------------------------------- Trang đầu --------------------------------- */
 
 function Home(p: {
-  recent: RecentFile[]; fine: boolean; onOpen: () => void; onSample: () => void; onRecent: (r: RecentFile) => void;
+  recent: RecentFile[]; fine: boolean; onOpen: () => void; onSample: () => void; onNew: () => void; onRecent: (r: RecentFile) => void;
   onDelete: (r: RecentFile) => void; onAbout: () => void; onInstall: () => void; onShareApp: () => void;
 }) {
   return (
@@ -712,22 +976,25 @@ function Home(p: {
           <div class="brand">
             <Logo size={84} />
             <div>
-              <h1>{APP_NAME} <span class="ver">{APP_VERSION}</span></h1>
-              <p>Xem và đo bản vẽ DWG/DXF</p>
+              <h1>{APP_NAME} <span class="pro">Pro</span> <span class="ver">{APP_VERSION}</span></h1>
+              <p>Xem, đo và vẽ bản vẽ DWG/DXF</p>
             </div>
           </div>
           <button class="btn primary big" onClick={p.onOpen}><IconOpen /> Mở bản vẽ</button>
           <p class="muted small center">
             {p.fine ? 'hoặc kéo thả file .dwg / .dxf vào cửa sổ này' : 'Chọn file từ Tệp, Zalo, Google Drive, Email…'}
           </p>
-          <button class="btn ghost" onClick={p.onSample}><IconSpark /> Xem thử bản vẽ mẫu</button>
+          <div class="row gap two">
+            <button class="btn ghost" onClick={p.onNew}><IconNew /> Bản vẽ mới</button>
+            <button class="btn ghost" onClick={p.onSample}><IconSpark /> Bản vẽ mẫu</button>
+          </div>
           <ul class="features">
             <li><IconFile /> DWG 2000 – 2018, DXF</li>
+            <li><IconPen /> Vẽ bằng lệnh như AutoCAD</li>
             <li><IconMagnet /> Tự bắt điểm như CAD</li>
             <li><IconArea /> Khoảng cách, diện tích, góc</li>
             <li><IconCheck /> Chữ TCVN3, VNI, Unicode</li>
             <li><IconPhone /> iPhone, Samsung, máy tính</li>
-            <li><IconSpark /> Chạy không cần mạng</li>
           </ul>
         </section>
 
@@ -1009,7 +1276,7 @@ function InfoCard(p: { ent: EntInfo; layerName: string; units: Units; onClose: (
 
 /* --------------------------------- Các bảng --------------------------------- */
 
-function LayersPanel(p: { drawing: Drawing; viewer: Viewer; dark: boolean; onChange: () => void; onClose: () => void }) {
+function LayersPanel(p: { drawing: Drawing; viewer: Viewer; dark: boolean; extra?: Set<string>; onChange: () => void; onClose: () => void }) {
   const [q, setQ] = useState('');
   const v = p.viewer;
   const used = useMemo(() => {
@@ -1022,7 +1289,7 @@ function LayersPanel(p: { drawing: Drawing; viewer: Viewer; dark: boolean; onCha
   }, [p.drawing]);
   const list = p.drawing.layers
     .map((l, i) => ({ l, i }))
-    .filter(({ l, i }) => used.has(i) && stripVn(l.name.toLowerCase()).includes(stripVn(q.toLowerCase())))
+    .filter(({ l, i }) => (used.has(i) || p.extra?.has(l.name)) && stripVn(l.name.toLowerCase()).includes(stripVn(q.toLowerCase())))
     .sort((a, b) => a.l.name.localeCompare(b.l.name, 'vi', { numeric: true }));
   const on = list.filter(({ i }) => v.layerVisible[i] !== false).length;
   const setAll = (vis: boolean) => {
@@ -1230,9 +1497,19 @@ function Toggle(p: { label: string; v: boolean; on: (v: boolean) => void }) {
 
 /* --------------------------------- Hướng dẫn --------------------------------- */
 
-function Guide(p: { fine: boolean; onDone: () => void }) {
+function Guide(p: { fine: boolean; draw?: boolean; onDone: () => void }) {
   const [i, setI] = useState(0);
-  const steps: { icon: JSX.Element; title: string; body: JSX.Element }[] = p.fine ? [
+  const steps: { icon: JSX.Element; title: string; body: JSX.Element }[] = p.draw ? (p.fine ? [
+    { icon: <IconPen />, title: 'Vẽ bằng lệnh', body: <>Bấm nút lệnh hoặc <b>gõ tên lệnh</b> như AutoCAD: <kbd>L</kbd> <kbd>PL</kbd> <kbd>REC</kbd> <kbd>C</kbd> <kbd>A</kbd> <kbd>T</kbd> <kbd>DLI</kbd> rồi <kbd>Enter</kbd>. Nhấp chuột để đặt điểm, <b>chuột phải</b>/<kbd>Enter</kbd> để kết thúc.</> },
+    { icon: <IconDist />, title: 'Nhập kích thước chính xác', body: <>Đưa chuột theo hướng cần vẽ rồi gõ <b>độ dài</b>, ví dụ <kbd>5000</kbd>. Hoặc gõ <kbd>3000,2000</kbd> (tương đối), <kbd>#x,y</kbd> (tuyệt đối), <kbd>5000&lt;45</kbd> (độ dài và góc). <kbd>F8</kbd> bật Ortho.</> },
+    { icon: <IconCursor />, title: 'Chọn và sửa', body: <>Nhấp vào nét đã vẽ để chọn, nhấp chỗ trống rồi nhấp lần nữa để <b>chọn bằng khung</b>. Lệnh sửa: <kbd>M</kbd> <kbd>CO</kbd> <kbd>RO</kbd> <kbd>MI</kbd> <kbd>SC</kbd> <kbd>O</kbd> <kbd>TR</kbd> <kbd>EX</kbd> <kbd>X</kbd>, <kbd>Delete</kbd> để xoá, <kbd>Ctrl+Z</kbd> hoàn tác.</> },
+    { icon: <IconDownload />, title: 'Lưu và xuất file', body: <>Nét vẽ được <b>lưu tự động</b> trên máy. Bấm <b>Xuất</b> để tạo file <b>DXF</b> mở bằng AutoCAD. Bản vẽ gốc không bị thay đổi: bạn vẽ thêm lên trên, bắt điểm vào bản vẽ gốc.</> },
+  ] : [
+    { icon: <IconPen />, title: 'Vẽ trên điện thoại', body: <>Chọn lệnh (Đường thẳng, Chữ nhật, Đường tròn…), <b>chạm</b> gần vị trí cần vẽ, kéo <b>nút tròn</b> để chỉnh — PiCAD tự bắt điểm — rồi bấm <b>Đặt điểm</b>.</> },
+    { icon: <IconDist />, title: 'Nhập kích thước chính xác', body: <>Sau điểm đầu, chạm để chỉ hướng rồi nhập <b>độ dài</b> vào ô, ví dụ <b>5000</b>, bấm <b>OK</b>. Bật <b>Ortho</b> để chỉ vẽ ngang/đứng. Nhập <b>3000,2000</b> để đi theo X, Y.</> },
+    { icon: <IconCursor />, title: 'Chọn và sửa', body: <>Chạm vào nét đã vẽ để chọn, hoặc bật <b>Chọn vùng</b> rồi kéo khung. Thẻ <b>Sửa</b> có Di chuyển, Sao chép, Xoay, Đối xứng, Song song, Cắt, Kéo dài, Xoá. Nút ↶ để hoàn tác.</> },
+    { icon: <IconDownload />, title: 'Lưu và xuất file', body: <>Nét vẽ được <b>lưu tự động</b> trên máy. Bấm nút <b>tải xuống</b> để xuất file <b>DXF</b> gửi qua Zalo, mở được bằng AutoCAD. Bản vẽ gốc không bị thay đổi.</> },
+  ]) : p.fine ? [
     { icon: <IconFit />, title: 'Xem bản vẽ', body: <>Lăn chuột để <b>phóng to/thu nhỏ</b>, kéo chuột để <b>di chuyển</b>. Nhấp đúp hoặc phím <kbd>F</kbd> để xem toàn bộ.</> },
     { icon: <IconDist />, title: 'Đo bằng chuột', body: <>Bấm <b>Đo</b> (phím <kbd>D</kbd>), rồi <b>nhấp</b> vào hai điểm. PiCAD tự bắt điểm mút, giao điểm, tâm… như CAD.</> },
     { icon: <IconArea />, title: 'Diện tích & gấp khúc', body: <>Nhấp các đỉnh, <b>chuột phải</b> hoặc <kbd>Enter</kbd> để kết thúc. Hoặc <b>Chọn hình kín</b> rồi nhấp vào trong hình. <kbd>Esc</kbd> để huỷ.</> },
@@ -1285,7 +1562,7 @@ function InstallGuide(p: { onClose: () => void; install: { prompt: () => void } 
       )}
       {tab === 'android' && (
         <ol class="steps">
-          <li><b>Cách 1 – file APK</b> (nếu được gửi file <code>PiCAD-1.2.0.apk</code>): mở file → cho phép <b>Cài ứng dụng không rõ nguồn gốc</b> → <b>Cài đặt</b>. Nếu Play Protect hỏi, chọn <b>Vẫn cài đặt</b>.</li>
+          <li><b>Cách 1 – file APK</b> (nếu được gửi file <code>PiCAD-{APP_VERSION}.apk</code>): mở file → cho phép <b>Cài ứng dụng không rõ nguồn gốc</b> → <b>Cài đặt</b>. Nếu Play Protect hỏi, chọn <b>Vẫn cài đặt</b>.</li>
           <li><b>Cách 2 – từ link</b>: mở link bằng <b>Chrome</b> hoặc <b>Samsung Internet</b> → menu <b>⋮</b> (hoặc <b>≡</b>) → <b>Thêm vào màn hình chính</b> / <b>Cài đặt ứng dụng</b>.</li>
           <li>Mở file từ Zalo, <b>File của bạn</b> (My Files): chọn <b>Mở bằng</b> hoặc <b>Chia sẻ</b> → <b>PiCAD</b>.</li>
         </ol>
@@ -1305,13 +1582,19 @@ function InstallGuide(p: { onClose: () => void; install: { prompt: () => void } 
 }
 
 function Shortcuts(p: { onClose: () => void }) {
+  const table = (rows: [string, string][]) => (
+    <table class="keys">
+      {rows.map(([k, d]) => (
+        <tr><td>{k.split(' / ').map((x, i) => <>{i > 0 && ' / '}<kbd>{x}</kbd></>)}</td><td>{d}</td></tr>
+      ))}
+    </table>
+  );
   return (
-    <Sheet title="Phím tắt" onClose={p.onClose} tall>
-      <table class="keys">
-        {SHORTCUTS.map(([k, d]) => (
-          <tr><td>{k.split(' / ').map((x, i) => <>{i > 0 && ' / '}<kbd>{x}</kbd></>)}</td><td>{d}</td></tr>
-        ))}
-      </table>
+    <Sheet title="Phím tắt và lệnh" onClose={p.onClose} tall>
+      <h4 class="keys-h">Xem và đo</h4>
+      {table(SHORTCUTS)}
+      <h4 class="keys-h">Chế độ Vẽ (gõ lệnh rồi Enter)</h4>
+      {table(DRAW_SHORTCUTS)}
     </Sheet>
   );
 }
@@ -1321,11 +1604,11 @@ function About(p: { onClose: () => void; onShareApp: () => void; onGuide: () => 
     <Sheet title="Giới thiệu" onClose={p.onClose} tall>
       <div class="about">
         <Logo size={96} />
-        <h2>{APP_NAME}</h2>
+        <h2>{APP_NAME} <span class="pro">Pro</span></h2>
         <p class="muted">Phiên bản {APP_VERSION}</p>
         <p class="author">Tác giả: <b>{AUTHOR}</b></p>
         <p class="muted">
-          Xem bản vẽ DWG/DXF và đo khoảng cách, diện tích, góc trên điện thoại và máy tính.
+          Xem bản vẽ DWG/DXF, đo khoảng cách, diện tích, góc và vẽ thêm bằng lệnh như AutoCAD — trên điện thoại và máy tính.
           File được đọc ngay trên máy, không gửi lên mạng.
         </p>
         <div class="row gap center-row">
@@ -1333,7 +1616,15 @@ function About(p: { onClose: () => void; onShareApp: () => void; onGuide: () => 
           {!NATIVE && <button class="btn small" onClick={p.onShareApp}><IconSend /> Gửi cho bạn bè</button>}
         </div>
         <div class="news">
-          <h4>Có gì mới ở bản 1.2</h4>
+          <h4>Có gì mới ở bản Pro 2.0</h4>
+          <ul>
+            <li><b>Vẽ bằng lệnh như AutoCAD</b>: LINE, PLINE, RECTANG, CIRCLE, ARC, TEXT, kích thước (DIM).</li>
+            <li><b>Sửa</b>: MOVE, COPY, ROTATE, MIRROR, SCALE, OFFSET, TRIM, EXTEND, EXPLODE, ERASE; hoàn tác / làm lại.</li>
+            <li>Nhập toạ độ và độ dài chính xác, Ortho, bắt điểm vào cả bản vẽ gốc; chọn bằng khung.</li>
+            <li>Layer đang vẽ, tạo layer mới; tạo <b>bản vẽ mới</b> từ đầu.</li>
+            <li><b>Xuất file DXF</b> mở được bằng AutoCAD; nét vẽ lưu tự động trên máy.</li>
+          </ul>
+          <h4>Bản 1.2</h4>
           <ul>
             <li>Giao diện mới, rõ ràng hơn; dùng tốt trên iPhone, Samsung và máy tính.</li>
             <li>Không còn lỗi font: tự nhận chữ TCVN3/VNI kể cả khi gõ bằng font thường, đọc đúng file DWG đời cũ dùng bảng mã 1258.</li>

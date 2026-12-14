@@ -22,9 +22,9 @@ export default defineConfig(({ mode }) => ({
         maximumFileSizeToCacheInBytes: 16 * 1024 * 1024,
       },
       manifest: {
-        name: 'PiCAD – Xem và đo bản vẽ CAD',
+        name: 'PiCAD Pro – Xem, đo và vẽ bản vẽ CAD',
         short_name: 'PiCAD',
-        description: 'Xem bản vẽ DWG/DXF và đo khoảng cách, diện tích, góc trên điện thoại và máy tính. Tác giả: Nguyễn Văn Quang.',
+        description: 'Xem bản vẽ DWG/DXF, đo khoảng cách, diện tích, góc và vẽ thêm bằng lệnh như AutoCAD trên điện thoại và máy tính. Tác giả: Nguyễn Văn Quang.',
         lang: 'vi',
         start_url: './',
         scope: './',

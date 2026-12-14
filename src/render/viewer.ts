@@ -8,7 +8,7 @@ import { drawTexts, textRadius } from './text';
 import { rgbFloat } from '../model/aci';
 import type { Bounds, Drawing, Space, TextItem, Viewport } from '../model/types';
 import type { Mat } from '../geometry/math';
-import { SnapIndex, arcAt } from '../geometry/snap';
+import { SnapIndex, arcAt, findSnapIn, type SnapResult, type SnapSource, type SnapType } from '../geometry/snap';
 import { sweepOf } from '../geometry/math';
 
 export interface Tool {
@@ -33,6 +33,14 @@ export interface Tool {
   onHoverEnd?(): void;
   /** Nhấp chuột phải: kết thúc/huỷ như phím Enter trong CAD. */
   onSecondary?(sx: number, sy: number): void;
+}
+
+/** Lớp đối tượng vẽ thêm (PiCAD Pro) nằm trên bản vẽ gốc, vẽ bằng canvas 2D. */
+export interface SketchLayer {
+  /** map: toạ độ bản vẽ → px CSS; scale: px trên một đơn vị bản vẽ. */
+  draw(ctx: CanvasRenderingContext2D, map: (x: number, y: number) => [number, number], scale: number): void;
+  snapSources(): SnapSource[];
+  bounds(): Bounds | null;
 }
 
 interface TextNode { minX: number; minY: number; maxX: number; maxY: number; t: TextItem }
@@ -66,7 +74,7 @@ export class Viewer {
   // camera
   cx = 0; cy = 0; s = 1;
   /** Phần màn hình bị thanh trên / dưới che (px), để "xem toàn bộ" căn giữa vùng còn lại. */
-  insets = { top: 0, bottom: 0 };
+  insets: { top: number; bottom: number; left?: number } = { top: 0, bottom: 0 };
   /** Đang dùng chuột. */
   fine = false;
   /** Toạ độ bản vẽ dưới con trỏ chuột (máy tính). */
@@ -74,6 +82,8 @@ export class Viewer {
   onHoverChange?: () => void;
 
   tool: Tool | null = null;
+  /** Nét vẽ thêm (chỉ hiện trong Model). */
+  layer: SketchLayer | null = null;
   highlight = -1;
   private hlGeom: { segs: number[]; arcs: number[]; poly?: number[] } | null = null;
   onViewChange?: () => void;
@@ -171,6 +181,15 @@ export class Viewer {
     return s;
   }
 
+  /** Bắt điểm trên cả bản vẽ gốc lẫn nét vẽ thêm. */
+  snap(x: number, y: number, o: { enabled: Record<SnapType, boolean>; radius: number; from?: [number, number] | null }): SnapResult {
+    const sp = this.space, idx = this.snapIndex();
+    const src: SnapSource[] = [];
+    if (sp && idx) src.push({ prims: sp.prims, index: idx, entBase: 0, visible: this.entVisible });
+    if (this.layer && this.spaceIdx === 0) src.push(...this.layer.snapSources());
+    return findSnapIn(src, x, y, o);
+  }
+
   entVisible = (ent: number): boolean => {
     const sp = this.space;
     if (!sp || ent < 0) return true;
@@ -222,17 +241,40 @@ export class Viewer {
   zoomTo(b: Bounds, pad = 0.06) {
     const w = Math.max(b.maxX - b.minX, 1e-9), h = Math.max(b.maxY - b.minY, 1e-9);
     const availH = Math.max(this.H - this.insets.top - this.insets.bottom, this.H * 0.4);
-    this.s = Math.min(this.W / (w * (1 + 2 * pad)), availH / (h * (1 + 2 * pad)));
+    // bảng nổi bên trái (máy tính) cũng che bản vẽ
+    const left = Math.min(this.insets.left ?? 0, this.W * 0.5);
+    const availW = this.W - left;
+    this.s = Math.min(availW / (w * (1 + 2 * pad)), availH / (h * (1 + 2 * pad)));
     if (!isFinite(this.s) || this.s <= 0) this.s = 1;
     const yc = this.insets.top + availH / 2;
-    this.cx = (b.minX + b.maxX) / 2;
+    const xc = left + availW / 2;
+    this.cx = (b.minX + b.maxX) / 2 - (xc - this.W / 2) / this.s;
     this.cy = (b.minY + b.maxY) / 2 + (yc - this.H / 2) / this.s;
     this.changed();
   }
 
-  zoomExtents() {
+  /** Khung bao của không gian hiện tại, kể cả nét vẽ thêm. */
+  extents(): Bounds | null {
     const sp = this.space;
-    if (sp) this.zoomTo(sp.bounds);
+    if (!sp) return null;
+    const ok = (b: Bounds | null | undefined): b is Bounds => !!b && isFinite(b.minX) && isFinite(b.maxX) && b.maxX >= b.minX && b.maxY >= b.minY;
+    const hasBase = sp.batches.length > 0 || sp.texts.length > 0;
+    const a = hasBase && ok(sp.bounds) ? sp.bounds : null;
+    const b = this.layer && this.spaceIdx === 0 ? this.layer.bounds() : null;
+    if (a && ok(b)) return { minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY) };
+    if (a) return a;
+    if (ok(b)) {
+      // một điểm hay một nét rất ngắn: nới ra cho dễ nhìn
+      const m = Math.max(b.maxX - b.minX, b.maxY - b.minY);
+      return m > 0 ? b : { minX: b.minX - 500, minY: b.minY - 500, maxX: b.maxX + 500, maxY: b.maxY + 500 };
+    }
+    // bản vẽ trống: khung mặc định 10 m × 7 m (đơn vị mm)
+    return { minX: 0, minY: 0, maxX: 10000, maxY: 7000 };
+  }
+
+  zoomExtents() {
+    const b = this.extents();
+    if (b) this.zoomTo(b);
   }
 
   zoomAt(sx: number, sy: number, factor: number) {
@@ -305,6 +347,8 @@ export class Viewer {
       const [x, y] = pos(e);
       if (!p) {
         if (e.pointerType === 'mouse') {
+          this.fine = true;
+          if (this.tool) this.tool.fine = true;
           this.hover = this.toWorld(x, y);
           this.tool?.onHover?.(x, y);
           this.onHoverChange?.();
@@ -435,6 +479,7 @@ export class Viewer {
     }
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    if (this.layer && this.spaceIdx === 0) this.layer.draw(ctx, (x, y) => this.toScreen(x, y), this.s);
     this.drawHighlight(ctx);
     this.tool?.drawOverlay?.(ctx, this);
     this.drawLoupe();
@@ -599,6 +644,7 @@ export class Viewer {
     ctx.beginPath();
     ctx.rect(x0, y0, size, size);
     ctx.clip();
+    if (this.layer && this.spaceIdx === 0) this.layer.draw(ctx, map, view.s);
     this.tool?.drawLoupe?.(ctx, this, map);
     // chữ thập ở tâm
     ctx.strokeStyle = this.dark ? '#ffffff' : '#000000';
