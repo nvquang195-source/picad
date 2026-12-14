@@ -52,7 +52,7 @@ VIAddVersionKey "LegalCopyright" "© Nguyễn Văn Quang"
 
 !macro AssocExt EXT DESC
   WriteRegStr HKCU "Software\Classes\PiCAD${EXT}" "" "${DESC}"
-  WriteRegStr HKCU "Software\Classes\PiCAD${EXT}\DefaultIcon" "" "$INSTDIR\${EXE},0"
+  WriteRegStr HKCU "Software\Classes\PiCAD${EXT}\DefaultIcon" "" "$INSTDIR\icon.ico"
   WriteRegStr HKCU "Software\Classes\PiCAD${EXT}\shell\open" "FriendlyAppName" "PiCAD"
   WriteRegStr HKCU "Software\Classes\PiCAD${EXT}\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
   ; chỉ thêm vào "Mở bằng", không giành quyền mặc định của AutoCAD
@@ -69,8 +69,8 @@ Section "PiCAD" SecMain
   File "icon.ico"
   WriteUninstaller "$INSTDIR\Uninstall PiCAD.exe"
 
-  CreateShortcut "$DESKTOP\PiCAD.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
-  CreateShortcut "$SMPROGRAMS\PiCAD.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
+  CreateShortcut "$DESKTOP\PiCAD.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\icon.ico" 0
+  CreateShortcut "$SMPROGRAMS\PiCAD.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\icon.ico" 0
 
   WriteRegStr HKCU "Software\${APP}" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Classes\Applications\${EXE}\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
@@ -81,7 +81,7 @@ Section "PiCAD" SecMain
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "PiCAD"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNKEY}" "Publisher" "Nguyễn Văn Quang"
-  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\${EXE},0"
+  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\icon.ico"
   WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\Uninstall PiCAD.exe"'
   WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1

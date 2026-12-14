@@ -10,8 +10,9 @@
     "typecheck": "tsc --noEmit",
     "icons": "node scripts/make-icons.mjs",
     "android": "vite build --mode android && cap sync android && cd android && ./gradlew assembleRelease",
-    "desktop": "node scripts/build-desktop.mjs --win",
-    "desktop:dev": "vite build --mode desktop && electron ."
+    "desktop": "node scripts/build-desktop.mjs",
+    "desktop:dev": "vite build --mode desktop && electron .",
+    "desktop:full": "node scripts/build-desktop.mjs --electron"
   },
   "author": "Nguyễn Văn Quang",
   "license": "GPL-3.0-or-later",

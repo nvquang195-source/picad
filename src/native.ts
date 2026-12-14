@@ -8,7 +8,32 @@ export const NATIVE = Capacitor.isNativePlatform();
 
 /** Cầu nối do bản cài máy tính (Electron, desktop/preload.cjs) cung cấp. */
 interface DesktopBridge { onFile(cb: (name: string, data: Uint8Array) => void): void }
-export const DESKTOP = (window as unknown as { picadDesktop?: DesktopBridge }).picadDesktop ?? null;
+/** Bản Windows gọn (desktop/lite, PiCAD.exe chạy máy chủ nội bộ 127.0.0.1:51730 + cửa sổ Edge). */
+const LITE = location.hostname === '127.0.0.1' && location.port === '51730';
+function makeLiteBridge(): DesktopBridge {
+  // mở kết nối ngay khi tải trang: PiCAD.exe dựa vào kết nối này để biết cửa sổ còn mở
+  const es = new EventSource('/__desktop/events');
+  const early: { id: number; name: string }[] = [];
+  let handler: ((f: { id: number; name: string }) => void) | null = null;
+  es.addEventListener('file', (e) => {
+    try {
+      const f = JSON.parse((e as MessageEvent).data) as { id: number; name: string };
+      if (handler) handler(f); else early.push(f);
+    } catch { /* bỏ qua */ }
+  });
+  return {
+    onFile(cb) {
+      handler = async (f) => {
+        try {
+          const r = await fetch('/__desktop/file/' + f.id);
+          if (r.ok) cb(f.name, new Uint8Array(await r.arrayBuffer()));
+        } catch { /* bỏ qua */ }
+      };
+      early.splice(0).forEach(handler);
+    },
+  };
+}
+export const DESKTOP = (window as unknown as { picadDesktop?: DesktopBridge }).picadDesktop ?? (LITE ? makeLiteBridge() : null);
 
 interface IntentFile { name?: string; path?: string; error?: string }
 interface PicadIntentPlugin {

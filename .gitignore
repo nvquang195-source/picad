@@ -7,3 +7,4 @@ dist-android
 *.jks
 dist-desktop
 desktop-out
+desktop/lite/web
